@@ -73,6 +73,7 @@ python -X utf8 model/collect.py 측정.csv --port COM3        # 세션 이름 �
 - 시작하면 백색판을 먼저 잼(언제든 `w`로 다시). 과일마다 번호·지름(mm) 입력 → 반복 1·2·3을 50·80·110mm에서 잼. 거리는 Enter면 그대로, 실제로 다르면 숫자.
 - 잴 때마다 근적외선(켠−끈) 값을 보여 주고 Enter=저장, `r`=다시 재기. 신호 0 이하 채널이 있으면 경고. 한 줄씩 바로 파일에 저장(중간에 끊겨도 앞의 기록은 남음). 같은 파일로 다시 열면 이어서 기록하고, 이미 있는 과일 번호는 확인함.
 - Brix는 여기서 넣지 않음. 나중에 `fruit_id,brix` 표로 받아 `brix.py ... --brix brix.csv`로 과일 번호에 맞춰 합침.
+- **팀원 배포**: 공개 저장소 https://github.com/lgosoup/fruit-collect (팀원용 사용법, Releases에 `fruit-collect.exe`). 여기 `model/collect.py`를 고치면 그 저장소에 복사하고 exe를 다시 만들어(`pyinstaller --onefile --console --name fruit-collect collect.py`) 새 릴리스로 올림. exe는 보드 포트 자동 선택(USB 포트만), 파일 이름·세션 Enter = 기본값, 창이 바로 닫히지 않음.
 - 펌웨어는 글자 하나를 받으면 한 번 재고 `off 18개, on 18개` 한 줄을 보내는 지금 방식(`펌웨어코드.c++`) 기준. 하드웨어 없이 가짜 포트로 테스트함(`test/test_collect.py`). 실제 보드로는 아직 안 돌려 봄.
 
 #### 측정 데이터 형식 (CSV, 하드웨어 쪽과 맞출 것)

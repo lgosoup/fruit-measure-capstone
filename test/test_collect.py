@@ -46,6 +46,12 @@ class FakePort:
     def readline(self):
         return self.buf.pop(0).encode("utf-8") if self.buf else b""
 
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
 
 def scripted(answers, log):
     it = iter(answers)
@@ -120,5 +126,43 @@ try:
     check("측정값 안 오면 멈춤", False)
 except TimeoutError as e:
     check("측정값 안 오면 멈춤", True, str(e))
+
+# exe 더블클릭용: 포트 자동 선택, 기본 파일 이름
+class P:
+    def __init__(self, device, description, vid=0x1A86):
+        self.device, self.description, self.vid = device, description, vid
+
+
+said = []
+check("포트 하나면 자동 선택(블루투스 제외)",
+      collect.pick_port([P("COM4", "Bluetooth 링크를 통한 표준 직렬"), P("COM3", "USB-SERIAL CH340")],
+                        scripted([], []), said.append) == "COM3", said[-1] if said else "")
+check("포트 여러 개면 번호로 고름(잘못 입력하면 다시)",
+      collect.pick_port([P("COM3", "A"), P("COM5", "B")], scripted(["9", "2"], []), lambda s: None) == "COM5")
+check("본체 내장 COM1은 보드로 안 봄", collect.pick_port([P("COM1", "통신 포트(COM1)", vid=None)],
+                                               scripted([], []), lambda s: None) is None)
+check("포트 없으면 None", collect.pick_port([P("COM4", "Standard Serial over Bluetooth link")],
+                                           scripted([], []), lambda s: None) is None)
+check("파일 이름 Enter = 측정.csv", collect.default_csv(scripted([""], []), "D") == os.path.join("D", "측정.csv"))
+check("확장자 없으면 .csv", collect.default_csv(scripted(["감귤1"], []), "D") == os.path.join("D", "감귤1.csv"))
+
+# exe 흐름 전체(main): 포트 자동 → 파일·세션 Enter(기본값) → 백색판 → 끝. pyserial이 있을 때만
+try:
+    from serial.tools import list_ports
+    orig = (list_ports.comports, collect.open_board, collect.app_dir)
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            list_ports.comports = lambda: [P("COM3", "USB-SERIAL CH340")]
+            collect.open_board = lambda dev, baud: (FakePort([[line(off, white_on)]]), list(collect.DEFAULT_ORDER))
+            collect.app_dir = lambda: d
+            code = collect.main([], ask=scripted(["", "", "", "", "q"], []), say=lambda s: None)
+            df = brix.load(os.path.join(d, "측정.csv"))
+            check("main: Enter만 눌러도 기본값(측정.csv, 오늘 날짜)으로 기록",
+                  code == 0 and len(df) == 1 and df["session"].iloc[0] == collect.datetime.date.today().isoformat(),
+                  f"종료 코드 {code}, 줄 {len(df)}")
+    finally:
+        list_ports.comports, collect.open_board, collect.app_dir = orig
+except ImportError:
+    print("건너뜀: pyserial 없음(main 흐름)")
 
 print(f"\n모두 통과 ({passed}개)")

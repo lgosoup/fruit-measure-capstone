@@ -1,7 +1,7 @@
 """측정 기록: 하드웨어(시리얼) → 노트북 → CSV(README 「측정 데이터 형식」)에 한 번 잴 때마다 한 줄씩 바로 저장.
 
-python -X utf8 model/collect.py 측정.csv --port COM3 [--session 이름] [--mode noncontact]
-  (처음 한 번: pip install pyserial)
+exe(fruit-collect.exe)를 더블클릭하거나: python -X utf8 model/collect.py [측정.csv] [--port COM3] [--session 이름]
+  포트는 자동으로 찾고, 파일 이름·세션은 Enter면 기본값(측정.csv, 오늘 날짜). 파이썬으로 돌릴 땐 pip install pyserial
 
 흐름
   1. 세션 시작: 백색판을 재서 kind=white 줄 저장(언제든 w로 다시 잴 수 있음)
@@ -50,13 +50,17 @@ def parse_values(line, order):
     return dict(zip(order, vals))
 
 
-def measure(port, order, timeout_lines=50):
+def measure(port, order, timeout_lines=50, max_empty=5):
     """펌웨어에 한 번 재라고 보내고 측정값 한 줄을 받는다. 헤더가 다시 오면 열 순서를 갱신."""
     port.reset_input_buffer()  # 이전에 남은 줄은 버림
     port.write(b"m")  # 줄바꿈을 같이 보내면 펌웨어가 한 번 더 잴 수 있어 한 글자만
+    empty = 0
     for _ in range(timeout_lines):
         raw = port.readline()
-        if not raw:
+        if not raw:  # 포트 timeout(3초)마다 빈 값. max_empty번(약 15초) 연속이면 포기
+            empty += 1
+            if empty >= max_empty:
+                break
             continue
         line = raw.decode("utf-8", errors="replace")
         cols = parse_header(line)
@@ -160,28 +164,101 @@ class Recorder:
         self.say("끝")
 
 
-def main(argv=None):
+def app_dir():
+    """exe로 실행하면 exe가 있는 폴더, 아니면 지금 폴더. 기본 저장 파일은 여기에 만든다."""
+    return os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.getcwd()
+
+
+def board_ports(ports):
+    """USB로 연결된 포트만(본체 내장 COM1, 블루투스 가상 포트 제외)."""
+    return [p for p in ports if getattr(p, "vid", None) is not None
+            and "bluetooth" not in (p.description or "").lower()]
+
+
+def pick_port(ports, ask, say):
+    """보드 포트 고르기: 하나면 그것, 여러 개면 번호로 고름, 없으면 None."""
+    ports = board_ports(ports)
+    if not ports:
+        return None
+    if len(ports) == 1:
+        say(f"보드 포트: {ports[0].device} ({ports[0].description})")
+        return ports[0].device
+    for i, p in enumerate(ports, start=1):
+        say(f"  {i}. {p.device} ({p.description})")
+    while True:
+        a = ask("보드 포트 번호: ").strip()
+        if a.isdigit() and 1 <= int(a) <= len(ports):
+            return ports[int(a) - 1].device
+        say("  목록의 번호를 입력하세요")
+
+
+def default_csv(ask, base):
+    name = ask("저장할 파일 이름 (Enter = 측정.csv, 같은 파일이면 이어서 기록): ").strip() or "측정.csv"
+    if not name.lower().endswith(".csv"):
+        name += ".csv"
+    return name if os.path.isabs(name) else os.path.join(base, name)
+
+
+def open_board(device, baud):
+    import serial
+    import time
+    port = serial.Serial(device, baud, timeout=3)
+    port.reset_input_buffer()
+    time.sleep(2)  # 포트를 열면 보드가 다시 켜짐. 헤더·READY가 나올 때까지 기다림
+    order = list(DEFAULT_ORDER)
+    for raw in port.readlines():
+        cols = parse_header(raw.decode("utf-8", errors="replace"))
+        if cols:
+            order = cols
+    return port, order
+
+
+def main(argv=None, ask=input, say=print):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("csv")
-    p.add_argument("--port", required=True, help="예: COM3 (아두이노 IDE에서 보이는 포트)")
+    p.add_argument("csv", nargs="?", help="저장할 CSV(없으면 물어봄)")
+    p.add_argument("--port", help="예: COM3 (없으면 자동으로 찾음)")
     p.add_argument("--baud", type=int, default=115200)
-    p.add_argument("--session", default=datetime.date.today().isoformat(), help="같은 날·같은 설정 묶음(기본: 오늘 날짜)")
+    p.add_argument("--session", help="같은 날·같은 설정 묶음(없으면 물어봄, 기본: 오늘 날짜)")
     p.add_argument("--mode", default="noncontact", choices=["noncontact", "contact"])
     a = p.parse_args(argv)
     try:
-        import serial
+        import serial  # noqa: F401
+        from serial.tools import list_ports
     except ImportError:
-        sys.exit("pyserial이 없습니다: pip install pyserial")
-    with serial.Serial(a.port, a.baud, timeout=3) as port:
-        port.reset_input_buffer()
-        import time
-        time.sleep(2)  # 포트를 열면 보드가 다시 켜짐. 헤더·READY가 나올 때까지 기다림
-        for raw in port.readlines():
-            cols = parse_header(raw.decode("utf-8", errors="replace"))
-            if cols:
-                DEFAULT_ORDER[:] = cols
-        Recorder(a.csv, port, a.session, a.mode).run()
+        say("pyserial이 없습니다: pip install pyserial")
+        return 1
+
+    device = a.port or pick_port(list_ports.comports(), ask, say)
+    if not device:
+        say("보드를 찾지 못했습니다. USB 선을 연결했는지 확인하세요.")
+        return 1
+    path = a.csv or default_csv(ask, app_dir())
+    today = datetime.date.today().isoformat()
+    session = a.session or ask(f"세션 이름 (Enter = {today}): ").strip() or today
+    try:
+        port, order = open_board(device, a.baud)
+    except Exception as e:  # 포트가 이미 쓰이는 중 등
+        say(f"{device}를 열 수 없습니다: {e}")
+        say("아두이노 IDE의 시리얼 모니터가 켜져 있으면 닫고 다시 실행하세요.")
+        return 1
+    with port:
+        rec = Recorder(path, port, session, a.mode, ask=ask, say=say)
+        rec.order = order
+        rec.run()
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        code = main()
+    except (KeyboardInterrupt, EOFError):
+        code = 0
+    except Exception as e:
+        print(f"\n오류: {e}")
+        code = 1
+    if getattr(sys, "frozen", False):  # exe를 더블클릭했을 때 창이 바로 닫히지 않게
+        try:
+            input("\nEnter를 누르면 창이 닫힙니다")
+        except EOFError:
+            pass
+    sys.exit(code)
