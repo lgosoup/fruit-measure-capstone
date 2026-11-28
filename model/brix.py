@@ -287,8 +287,9 @@ def compare(df, channels=NIR):
 
 # ---------- 명령줄 ----------
 
-def load(path):
-    df = pd.read_csv(path)
+def load(path, brix_path=None):
+    """측정 CSV를 읽는다. brix_path(「fruit_id,brix」 표)가 있으면 과일 번호로 Brix를 채운다."""
+    df = pd.read_csv(path, dtype={"fruit_id": str, "session": str})
     for col in ["kind", "session", "mode", "fruit_id"]:
         if col not in df:
             raise ValueError(f"열이 없습니다: {col}")
@@ -300,6 +301,22 @@ def load(path):
     contact = (df["mode"] == "contact") & df["distance_mm"].isna()
     df.loc[contact, "distance_mm"] = 0.0  # 접촉은 거리 0
     df["session"] = df["session"].astype(str)
+    if brix_path:
+        b = pd.read_csv(brix_path, dtype={"fruit_id": str})
+        for col in ["fruit_id", "brix"]:
+            if col not in b:
+                raise ValueError(f"Brix 표에 열이 없습니다: {col}")
+        b["fruit_id"] = b["fruit_id"].str.strip()
+        dup = b.loc[b["fruit_id"].duplicated(), "fruit_id"].tolist()
+        if dup:
+            raise ValueError(f"Brix 표에 같은 과일 번호가 여러 번 있습니다: {dup}")
+        fr = df["kind"] == "fruit"
+        ids = df.loc[fr, "fruit_id"].str.strip()
+        got = ids.map(dict(zip(b["fruit_id"], b["brix"].astype(float))))
+        df.loc[fr, "brix"] = got.where(got.notna(), df.loc[fr, "brix"])
+        missing = sorted(set(b["fruit_id"]) - set(ids))
+        if missing:
+            print(f"주의: Brix 표에만 있고 측정이 없는 과일 {missing}", file=sys.stderr)
     return df
 
 
@@ -346,6 +363,7 @@ def main(argv=None):
     sub = p.add_subparsers(dest="cmd", required=True)
     t = sub.add_parser("train")
     t.add_argument("csv")
+    t.add_argument("--brix", help="Brix 표(fruit_id,brix). 측정 CSV에 Brix가 없을 때")
     t.add_argument("--mode", default="noncontact")
     t.add_argument("--out", default="model.json")
     pr = sub.add_parser("predict")
@@ -353,10 +371,11 @@ def main(argv=None):
     pr.add_argument("csv")
     c = sub.add_parser("compare")
     c.add_argument("csv")
+    c.add_argument("--brix", help="Brix 표(fruit_id,brix)")
     a = p.parse_args(argv)
 
     if a.cmd == "train":
-        model, _, _, _ = train(load(a.csv), a.mode)
+        model, _, _, _ = train(load(a.csv, a.brix), a.mode)
         with open(a.out, "w", encoding="utf-8") as f:
             json.dump(model, f, ensure_ascii=False, indent=1)
         _print_train(model)
@@ -367,7 +386,7 @@ def main(argv=None):
         out = predict(model, load(a.csv))
         out[["fruit_id", "rep", "brix_pred", "brix", "problem"]].to_csv(sys.stdout, index=False, float_format="%.2f")
     else:
-        _print_compare(compare(load(a.csv)), NIR)
+        _print_compare(compare(load(a.csv, a.brix)), NIR)
 
 
 if __name__ == "__main__":

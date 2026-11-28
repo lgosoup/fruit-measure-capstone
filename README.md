@@ -51,6 +51,7 @@ python -X utf8 model/brix.py train 측정.csv --mode noncontact --out model.json
 python -X utf8 model/brix.py predict model.json 새측정.csv
 python -X utf8 model/sample_data.py 가짜.csv     # 정답을 아는 가짜 데이터(수집 계획대로 400개 × 5·8·11cm)
 python -X utf8 test/test_brix.py                 # 테스트
+python -X utf8 model/brix.py train 측정.csv --brix brix.csv   # Brix를 따로 표(fruit_id,brix)로 받았을 때
 ```
 
 **한계**: 가짜 데이터의 숫자(오차 약 1.0 °Brix 등)는 제가 정한 가정에서 나온 값이라 실제 정확도가 아님. 실제 과일·센서로 다시 확인해야 함.
@@ -61,6 +62,18 @@ python -X utf8 test/test_brix.py                 # 테스트
 - 비접촉만 잼(접촉 측정은 하지 않음). 재는 부위는 따로 정하지 않음.
 - 5cm는 실물로 해 보고 앱이 윤곽을 못 잡으면 다른 거리로 바꿈.
 - 필요한 과일 수 감 잡기(`python -X utf8 model/sample_size.py`, 가짜 데이터): 근적외선 6채널이면 50개쯤부터 오차가 한계의 10% 안이고 75–100개면 거의 다 줄어듦. 30개 이하면 교차검증 오차가 실제와 ±0.4–0.6 °Brix 어긋나 믿기 어려움. 가짜 데이터는 당도와 신호가 단순 비례라 실제로는 더 필요할 수 있음.
+
+#### 측정 기록 (`model/collect.py`, 하드웨어 → 노트북 → CSV)
+
+```
+pip install pyserial                                        # 처음 한 번
+python -X utf8 model/collect.py 측정.csv --port COM3        # 세션 이름 기본값 = 오늘 날짜
+```
+
+- 시작하면 백색판을 먼저 잼(언제든 `w`로 다시). 과일마다 번호·지름(mm) 입력 → 반복 1·2·3을 50·80·110mm에서 잼. 거리는 Enter면 그대로, 실제로 다르면 숫자.
+- 잴 때마다 근적외선(켠−끈) 값을 보여 주고 Enter=저장, `r`=다시 재기. 신호 0 이하 채널이 있으면 경고. 한 줄씩 바로 파일에 저장(중간에 끊겨도 앞의 기록은 남음). 같은 파일로 다시 열면 이어서 기록하고, 이미 있는 과일 번호는 확인함.
+- Brix는 여기서 넣지 않음. 나중에 `fruit_id,brix` 표로 받아 `brix.py ... --brix brix.csv`로 과일 번호에 맞춰 합침.
+- 펌웨어는 글자 하나를 받으면 한 번 재고 `off 18개, on 18개` 한 줄을 보내는 지금 방식(`펌웨어코드.c++`) 기준. 하드웨어 없이 가짜 포트로 테스트함(`test/test_collect.py`). 실제 보드로는 아직 안 돌려 봄.
 
 #### 측정 데이터 형식 (CSV, 하드웨어 쪽과 맞출 것)
 
@@ -86,8 +99,8 @@ python -X utf8 test/test_brix.py                 # 테스트
 | `index.html`, `style.css`, `app.js` | 화면, AR, 촬영, 터치, 기록 |
 | `measure.js` | 계산식(원뿔, 거리, 여러 위치 구 맞추기, 거리 안내, 안정 판정, 좌표 변환). 회전타원체 함수는 남아 있지만 앱에서 쓰지 않음 |
 | `detect.js` | 윤곽 인식, 찾기·따라가기, 촬영 사진에서 과일 고르기 |
-| `model/` | `brix.py`(당도 모델·비교), `sample_data.py`(정답을 아는 가짜 측정 데이터) |
-| `test/` | `python -X utf8 test/test_brix.py`(당도 모델), `node test/measure.test.js`(계산식), `node test/detect.test.js`(계산으로 그린 과일 사진 인식), `node test/app-flow.test.js`(가짜 AR 프레임으로 앱 흐름). `test/scene.js`는 정답을 아는 장면 생성 |
+| `model/` | `brix.py`(당도 모델·비교), `sample_data.py`(정답을 아는 가짜 측정 데이터), `collect.py`(측정 기록) |
+| `test/` | `python -X utf8 test/test_brix.py`(당도 모델), `python -X utf8 test/test_collect.py`(측정 기록), `node test/measure.test.js`(계산식), `node test/detect.test.js`(계산으로 그린 과일 사진 인식), `node test/app-flow.test.js`(가짜 AR 프레임으로 앱 흐름). `test/scene.js`는 정답을 아는 장면 생성 |
 | `.claude/skills/fruit-test-scene` | 정답을 계산식과 따로 만든 과일 장면으로 계산식을 테스트하는 방법, 좌표 규칙 |
 | `.claude/skills/pages-preview` | 배포 페이지에 가짜 AR 프레임을 넣어 PC 크롬에서 화면 검토 |
 | `자료/` | 캡스톤 자료(공개하지 않음, git 제외) |
