@@ -1,11 +1,12 @@
 """만감류 당도(Brix) 추정 모델: 값 다듬기 → PLS 회귀 → 과일 단위 교차검증, 그리고 접촉/비접촉 신호 비교.
 
 사용법 (python -X utf8 model/brix.py ...):
-  train   데이터.csv [--mode noncontact] [--channels nir|all] [--out model.json]
+  train   데이터.csv [--mode noncontact] [--out model.json]
   predict model.json 데이터.csv
   compare 데이터.csv
 
-데이터 형식은 README의 「측정 데이터 형식」 참고.
+데이터 형식은 README의 「측정 데이터 형식」 참고. 입력은 계획대로 근적외선 6채널(켠−끈, 기준판 보정) + 거리 + 지름.
+쓸 수 없는 측정(신호 0 이하, 빈칸, 학습 범위 밖)은 학습에서 빼고, 예측에서는 당도 대신 이유를 적는다(다시 재기).
 """
 import argparse
 import json
@@ -21,11 +22,8 @@ from sklearn.model_selection import GroupKFold
 CHANNELS = [410, 435, 460, 485, 510, 535, 560, 585, 610, 645, 680, 705, 730, 760, 810, 860, 900, 940]
 NIR = [730, 760, 810, 860, 900, 940]
 EXTRA = ["distance_mm", "diameter_mm"]  # 보정 변수(측정 앱 값)
+EXTRA_NAMES = {"distance_mm": "거리", "diameter_mm": "지름"}
 MIN_REFLECTANCE = 1e-4  # 신호가 0 이하로 나와도 log가 터지지 않게
-
-
-def channel_list(name):
-    return NIR if name == "nir" else CHANNELS
 
 
 # ---------- 값 다듬기 ----------
@@ -74,6 +72,34 @@ def features(fruit, channels):
         v = fruit[col].to_numpy(float)
         extra.append(np.log10(np.clip(v, 1.0, None)) if col == "distance_mm" else v)
     return np.column_stack([a] + extra) if extra else a
+
+
+def problems(fruit, channels, ranges=None):
+    """측정마다 쓸 수 없는 이유(쓸 수 있으면 빈 문자열).
+
+    - 켠 값 − 끈 값이 0 이하(또는 빈칸)인 채널: 흡광도가 하한(1e-4)에 걸려 극단값이 되므로 모델을 망친다
+    - 거리·지름 빈칸
+    - ranges(학습한 거리·지름 범위)가 있으면 그 밖: 선형식이라 범위 밖에서는 엉뚱한 값이 나온다
+    """
+    on = fruit[[f"on_{c}" for c in channels]].to_numpy(float)
+    off = fruit[[f"off_{c}" for c in channels]].to_numpy(float)
+    net = on - off
+    out = []
+    for j in range(len(fruit)):
+        p = []
+        low = [str(c) for c, v in zip(channels, net[j]) if not v > 0]  # NaN도 여기 걸림
+        if low:
+            p.append(f"신호 0 이하({','.join(low)}nm)")
+        for col in EXTRA:
+            v = float(fruit[col].iloc[j])
+            name = EXTRA_NAMES.get(col, col)
+            if np.isnan(v):
+                p.append(f"{name} 없음")
+            elif ranges and col in ranges and not ranges[col][0] <= v <= ranges[col][1]:
+                lo, hi = ranges[col]
+                p.append(f"{name} {v:g}mm가 학습 범위({lo:g}–{hi:g}mm) 밖")
+        out.append(", ".join(p))
+    return pd.Series(out, index=fruit.index, dtype=object)
 
 
 def feature_names(channels):
@@ -139,16 +165,20 @@ def linear_model(m, n_features):
     return intercept, coef
 
 
-def train(df, mode, channels_name="nir", k=5):
+def train(df, mode, k=5):
     """측정 1번 = 학습 1행. 반복을 평균하지 않는다.
 
     실제 사용은 한 번만, 12cm 안의 아무 거리에서 잰다. 반복(예: 5·8·11cm)을 평균하면 과일마다 평균 거리가
     같아져 모델이 거리 영향을 배우지 못한다. 교차검증은 과일 단위로 나눠 같은 과일이 학습·평가에 함께 들어가지 않고,
     오차는 「한 번 잰 값으로 맞힌 오차」다.
     """
-    channels = channel_list(channels_name)
+    channels = NIR
     fruit = reflectance(df[df["mode"] == mode], channels)
     fruit = fruit[fruit["brix"].notna()]
+    prob = problems(fruit, channels)
+    skipped = [{"fruit_id": str(f), "rep": int(r) if pd.notna(r) else None, "problem": p}
+               for f, r, p in zip(fruit["fruit_id"], fruit["rep"], prob) if p]
+    fruit = fruit[prob == ""]
     X = features(fruit, channels)
     y = fruit["brix"].to_numpy(float)
     ids = fruit["fruit_id"].astype(str).to_numpy()
@@ -161,6 +191,7 @@ def train(df, mode, channels_name="nir", k=5):
     m = _fit(X, y, n_comp)
     intercept, coef = linear_model(m, X.shape[1])
     reps = fruit["rep"].to_numpy()
+    ranges = {col: [float(fruit[col].min()), float(fruit[col].max())] for col in EXTRA}
     report = {
         "fruits": int(n_fruits),
         "rows": int(len(y)),
@@ -174,6 +205,7 @@ def train(df, mode, channels_name="nir", k=5):
         "cv_components": chosen,
         "components": n_comp,
         "rmse_by_components": curve,
+        "skipped": skipped,
     }
     model = {
         "mode": mode,
@@ -182,6 +214,7 @@ def train(df, mode, channels_name="nir", k=5):
         "preprocess": "reflectance=(on-off)/(white_on-white_off); a=-log10(max(reflectance,1e-4)); log10_distance_mm=log10(max(distance_mm,1))",
         "intercept": intercept,
         "coef": coef.tolist(),
+        "ranges": ranges,
         "report": report,
     }
     return model, pred, ids, y
@@ -190,14 +223,17 @@ def train(df, mode, channels_name="nir", k=5):
 def predict(model, df):
     channels = model["channels"]
     fruit = reflectance(df[df["mode"] == model["mode"]], channels)
+    prob = problems(fruit, channels, model.get("ranges"))
     X = features(fruit, channels)
-    fruit["brix_pred"] = model["intercept"] + X @ np.array(model["coef"])
+    pred = model["intercept"] + X @ np.array(model["coef"])
+    fruit["brix_pred"] = np.where(prob == "", pred, np.nan)
+    fruit["problem"] = prob
     return fruit
 
 
 # ---------- 접촉 / 비접촉 비교 ----------
 
-def compare(df, channels=CHANNELS):
+def compare(df, channels=NIR):
     """방식별·채널별 신호 품질. 과일이 몇 개뿐일 때 당도 모델 대신 보는 값.
 
     흡광도 a = log10(1/반사율)에서 거리 영향(같은 과일 안에서 a와 log10 거리의 기울기)을 빼고 계산한다.
@@ -213,12 +249,15 @@ def compare(df, channels=CHANNELS):
     out = {}
     for mode, g in df.groupby("mode"):
         fruit = reflectance(g, channels)
+        prob = problems(fruit, channels)
+        skipped = int((prob != "").sum())
+        fruit = fruit[prob == ""]
         ids = fruit["fruit_id"].astype(str).to_numpy()
         uniq = list(dict.fromkeys(ids))
         logd = np.log10(np.clip(fruit["distance_mm"].fillna(0).to_numpy(float), 1.0, None))
         dl = logd - np.array([logd[ids == u].mean() for u in ids])  # 같은 과일 안에서의 거리 차이
         has_reps = any((ids == u).sum() > 1 for u in uniq)
-        res = {"fruits": len(uniq), "rows": int(len(fruit)), "channels": {}}
+        res = {"fruits": len(uniq), "rows": int(len(fruit)), "skipped": skipped, "channels": {}}
         brix = fruit["brix"].groupby(ids).mean().dropna()
         for c in channels:
             on, off = fruit[f"on_{c}"].astype(float), fruit[f"off_{c}"].astype(float)
@@ -258,6 +297,8 @@ def load(path):
             df[col] = np.nan
     if "rep" not in df:
         df["rep"] = 1
+    contact = (df["mode"] == "contact") & df["distance_mm"].isna()
+    df.loc[contact, "distance_mm"] = 0.0  # 접촉은 거리 0
     df["session"] = df["session"].astype(str)
     return df
 
@@ -272,13 +313,21 @@ def _print_train(model):
     for rep, x in r["cv_by_rep"].items():
         print(f"  반복 {rep}(거리 중앙값 {x['distance_mm']:.0f}mm): RMSE {x['rmse']:.2f}, 치우침 {x['bias']:+.2f}")
     print(f"최종 모델 성분 수 {r['components']} (겹별 선택 {r['cv_components']})")
+    rg = model["ranges"]
+    print(f"학습 범위: 거리 {rg['distance_mm'][0]:g}–{rg['distance_mm'][1]:g}mm, "
+          f"지름 {rg['diameter_mm'][0]:g}–{rg['diameter_mm'][1]:g}mm (밖이면 예측하지 않음)")
+    if r["skipped"]:
+        print(f"뺀 측정 {len(r['skipped'])}번:")
+        for x in r["skipped"]:
+            print(f"  과일 {x['fruit_id']} 반복 {x['rep']}: {x['problem']}")
     if r["fruits"] < 30:
         print("주의: 과일이 30개 미만이라 이 오차는 믿기 어렵습니다. 신호 비교(compare)를 보세요.")
 
 
 def _print_compare(res, channels):
     for mode, m in res.items():
-        print(f"\n[{mode}] 과일 {m['fruits']}개, 측정 {m['rows']}회")
+        print(f"\n[{mode}] 과일 {m['fruits']}개, 측정 {m['rows']}회"
+              + (f" (쓸 수 없어 뺀 측정 {m['skipped']}회)" if m["skipped"] else ""))
         print(" 파장   신호      주변광  거리기울기  반복흔들림  과일구분  Brix상관")
         for c in channels:
             x = m["channels"][c]
@@ -298,7 +347,6 @@ def main(argv=None):
     t = sub.add_parser("train")
     t.add_argument("csv")
     t.add_argument("--mode", default="noncontact")
-    t.add_argument("--channels", choices=["nir", "all"], default="nir")
     t.add_argument("--out", default="model.json")
     pr = sub.add_parser("predict")
     pr.add_argument("model")
@@ -308,7 +356,7 @@ def main(argv=None):
     a = p.parse_args(argv)
 
     if a.cmd == "train":
-        model, _, _, _ = train(load(a.csv), a.mode, a.channels)
+        model, _, _, _ = train(load(a.csv), a.mode)
         with open(a.out, "w", encoding="utf-8") as f:
             json.dump(model, f, ensure_ascii=False, indent=1)
         _print_train(model)
@@ -317,9 +365,9 @@ def main(argv=None):
         with open(a.model, encoding="utf-8") as f:
             model = json.load(f)
         out = predict(model, load(a.csv))
-        out[["fruit_id", "rep", "brix_pred", "brix"]].to_csv(sys.stdout, index=False, float_format="%.2f")
+        out[["fruit_id", "rep", "brix_pred", "brix", "problem"]].to_csv(sys.stdout, index=False, float_format="%.2f")
     else:
-        _print_compare(compare(load(a.csv)), CHANNELS)
+        _print_compare(compare(load(a.csv)), NIR)
 
 
 if __name__ == "__main__":

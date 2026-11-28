@@ -66,7 +66,7 @@ check("선형식 내보내기", np.allclose(icpt + Xt @ coef, m.predict(Xt).rave
 # 6a. 잡음·껍질 차이가 없으면 정답을 거의 그대로 맞힌다(거리 50–120mm로 바뀌어도)
 clean, _ = sample_data.make(200, seed=2, noiseless=True, skin_sd=0.0)
 for mode in ["noncontact", "contact"]:
-    model, _, _, _ = brix.train(clean, mode, "nir")
+    model, _, _, _ = brix.train(clean, mode)
     cv = model["report"]["cv"]
     check(f"구조 검증({mode})", cv["rmse"] < 0.05, f"RMSE {cv['rmse']:.3f}")
 
@@ -75,7 +75,7 @@ df, _ = sample_data.make(200, seed=2)
 spread = df[df["kind"] == "fruit"].groupby("fruit_id")["brix"].first().std()
 res = {}
 for mode in ["noncontact", "contact"]:
-    model, pred, ids, yf = brix.train(df, mode, "nir")
+    model, pred, ids, yf = brix.train(df, mode)
     res[mode] = model["report"]["cv"]
     check(f"당도 추정({mode})", res[mode]["r2"] > 0.6,
           f"RMSE {res[mode]['rmse']:.2f} (Brix 표준편차 {spread:.2f}), R² {res[mode]['r2']:.2f}, 성분 {model['report']['components']}")
@@ -88,7 +88,7 @@ plan, _ = sample_data.make(400, seed=5, distances=sample_data.PLAN_DISTANCES)
 field, _ = sample_data.make(200, seed=6, distances=sample_data.PLAN_DISTANCES)  # 학습에 없던 과일
 single = {}
 for mode in ["noncontact", "contact"]:
-    m, _, _, _ = brix.train(plan, mode, "nir")
+    m, _, _, _ = brix.train(plan, mode)
     out = brix.predict(m, field)
     single[mode] = out.assign(err=out["brix_pred"] - out["brix"])
 nc_single = single["noncontact"]
@@ -105,7 +105,7 @@ check("한 번 측정 오차: 비접촉이 접촉의 1.1배 안", rmse1["noncont
 orig = brix.EXTRA
 brix.EXTRA = []
 try:
-    no_extra, _, _, _ = brix.train(df, "noncontact", "nir")
+    no_extra, _, _, _ = brix.train(df, "noncontact")
 finally:
     brix.EXTRA = orig
 check("거리·지름 보정 효과", no_extra["report"]["cv"]["rmse"] > res["noncontact"]["rmse"] * 1.2,
@@ -113,12 +113,12 @@ check("거리·지름 보정 효과", no_extra["report"]["cv"]["rmse"] > res["no
 
 # 8. 스펙트럼이 당도와 무관하면 좋은 척하지 않는다(과적합·누수 검사)
 null, _ = sample_data.make(200, seed=3, sugar_scale=0.0)
-nm, _, _, _ = brix.train(null, "contact", "nir")
+nm, _, _, _ = brix.train(null, "contact")
 check("당도 정보 없으면 R²≈0", nm["report"]["cv"]["r2"] < 0.15, f"R² {nm['report']['cv']['r2']:.2f}")
 
 # 9. 저장한 모델로 예측(JSON 왕복)
 import json  # noqa: E402
-model, _, _, _ = brix.train(df, "contact", "nir")
+model, _, _, _ = brix.train(df, "contact")
 with tempfile.TemporaryDirectory() as d:
     path = os.path.join(d, "m.json")
     with open(path, "w", encoding="utf-8") as f:
@@ -149,5 +149,52 @@ nc0 = brix.compare(calm)["noncontact"]["channels"]
 check("비교: 거리 보정 후 흔들림(거리 0.1mm 반올림 기록 → 약 0.06%)", mean(nc0, "repeat_pct") < 0.1, f"{mean(nc0, 'repeat_pct'):.3f}%")
 check("비교: 거리 보정 후 과일 구분", mean(nc0, "separation") > 100, f"{mean(nc0, 'separation'):.0f}")
 check("비교: 거리 기울기(1/거리²이면 2)", abs(mean(nc0, "distance_slope") - 2) < 0.01, f"{mean(nc0, 'distance_slope'):.3f}")
+
+# 12. 신호가 0 이하인 측정(켠 값 < 끈 값) 하나가 모델을 망치지 않는다: 그 측정은 빼고 알려준다
+#     (고치기 전: 경고 없이 흡광도 4.0으로 들어가 RMSE 1.07 → 8.56)
+base, _ = sample_data.make(40, seed=1, distances=sample_data.PLAN_DISTANCES)
+clean_rmse = brix.train(base, "noncontact")[0]["report"]["cv"]["rmse"]
+bad = base.copy()
+i = bad.index[(bad["kind"] == "fruit") & (bad["mode"] == "noncontact")][0]
+bad.loc[i, "on_940"] = bad.loc[i, "off_940"] - 5
+bm = brix.train(bad, "noncontact")[0]
+sk = bm["report"].get("skipped", [])
+check("신호 0 이하 측정은 빼고 학습", bm["report"]["cv"]["rmse"] < 1.2 * clean_rmse and len(sk) == 1
+      and "940" in sk[0]["problem"], f"RMSE {bm['report']['cv']['rmse']:.2f} (정상 {clean_rmse:.2f}), 뺀 측정 {sk}")
+
+# 13. 빈칸: 지름 빈칸은 그 측정만 빼고 알려준다. 접촉인데 거리가 빈칸이면 0(접촉)으로 본다
+blank = base.copy()
+blank.loc[i, "diameter_mm"] = np.nan
+try:
+    sk = brix.train(blank, "noncontact")[0]["report"].get("skipped", [])
+    check("지름 빈칸은 빼고 알려줌", len(sk) == 1 and "지름" in sk[0]["problem"], str(sk))
+except ValueError as e:
+    check("지름 빈칸은 빼고 알려줌", False, str(e)[:60])
+with tempfile.TemporaryDirectory() as d:
+    path = os.path.join(d, "c.csv")
+    c = base.copy()
+    c.loc[c["mode"] == "contact", "distance_mm"] = np.nan
+    c.to_csv(path, index=False)
+    try:
+        cm = brix.train(brix.load(path), "contact")[0]
+        check("접촉 거리 빈칸 = 0", cm["report"].get("skipped", []) == [], f"과일 {cm['report']['fruits']}개")
+    except ValueError as e:
+        check("접촉 거리 빈칸 = 0", False, str(e)[:60])
+
+# 14. 예측: 학습 범위 밖(지름 140mm)이나 신호 0 이하면 당도를 내지 않고 이유를 적는다(다시 재기)
+#     (고치기 전: 지름 140mm에 0.0 °Brix를 경고 없이 냄)
+pm = brix.train(base, "noncontact")[0]
+far = base.copy()
+far.loc[far["kind"] == "fruit", "diameter_mm"] = 140.0
+out = brix.predict(pm, far)
+check("범위 밖 지름은 예측 안 함", out["brix_pred"].isna().all() and "problem" in out
+      and out["problem"].str.contains("지름").all(), f"예측 평균 {out['brix_pred'].mean():.1f}")
+out = brix.predict(pm, bad)
+check("신호 0 이하 측정만 예측 안 함", np.isnan(out.loc[i, "brix_pred"]) and out["brix_pred"].drop(i).notna().all(),
+      f"{out.loc[i, 'problem'] if 'problem' in out else ''}")
+
+# 15. 학습·비교는 계획대로 근적외선 6채널만
+cmp_ch = list(brix.compare(few)["noncontact"]["channels"])
+check("비교는 근적외선 채널만", cmp_ch == brix.NIR, str(cmp_ch))
 
 print(f"\n모두 통과 ({passed}개)")
