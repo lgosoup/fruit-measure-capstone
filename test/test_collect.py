@@ -112,11 +112,13 @@ with tempfile.TemporaryDirectory() as d:
     with open(path, "rb") as f:
         check("엑셀용 BOM", f.read(3) == b"\xef\xbb\xbf")
     with open(path, encoding="utf-8-sig") as f:
-        check("한글 열 이름", f.readline().startswith("구분,과일번호,환경,거리(cm),반복(암실),지름(mm),경고"))
-    white = [r for r in rows if r["구분"] == "기준판"]
+        check("한글 열 이름", f.readline().startswith("과일번호,환경,거리(cm),반복(암실),지름(mm),기준번호,경고"))
+    white = rec.refs()
     f1 = [r for r in rows if r["과일번호"] == "1"]
     f41 = [r for r in rows if r["과일번호"] == "41"]
-    check("기준판 1줄", len(white) == 1)
+    check("기준판은 따로 파일(측정_기준판.csv), 1번·7cm", len(white) == 1 and white[0]["기준번호"] == "1"
+          and white[0]["거리(cm)"] == "7" and os.path.exists(os.path.join(d, "측정_기준판.csv")))
+    check("측정 줄마다 기준번호", all(r["기준번호"] == "1" for r in rows))
     check("과일 1: 5·7·9cm 한 줄씩", [r["거리(cm)"] for r in f1] == ["5", "7", "9"], str([r["거리(cm)"] for r in f1]))
     check("되돌린 7.5cm 줄은 지워지고 다시 잰 값", float(f1[1]["ON_730"]) == F7[1][12], f1[1]["ON_730"])
     check("되돌린 9cm 줄 대신 다시 잰 값", float(f1[2]["ON_730"]) == F9b[1][12], f1[2]["ON_730"])
@@ -152,10 +154,55 @@ with tempfile.TemporaryDirectory() as d:
     f1b = [r for r in rec2.rows() if r["과일번호"] == "1"]
     check("다시 재기: 이전 기록 지우고 3줄", len(f1b) == 3 and float(f1b[1]["ON_730"]) == F7[1][12])
 
-    # 이어서 열기: 기준판이 이미 있으면 다시 묻지 않음
+    # 이어서 열기: 같은 날이면 기준판을 다시 묻지 않음
     rec3 = collect.Recorder(path, FakeBoard([]), "2026-12-01", ask=scripted(["q"], []), say=lambda s: None)
     rec3.run()
-    check("같은 날 이어서 열면 기준판 생략", True)
+    check("같은 날 이어서 열면 지금 기준판 그대로", True)
+
+    # 기준 변경: 그 뒤 측정은 새 기준번호, 다시 잰 과일은 연결이 새 기준으로 바뀜
+    rec4 = collect.Recorder(path, FakeBoard([rep(W), rep(F5), rep(F7), rep(F9), rep(F5), rep(F7), rep(F9)]),
+                            "2026-12-01", ask=scripted(["", ""] + ["70"] + ["", ""] * 3 + ["y", ""] + ["", ""] * 3, []),
+                            say=lambda s: None)
+    rec4.measure_white()
+    rec4.fruit("2", "실내등")
+    f2 = [r for r in rec4.rows() if r["과일번호"] == "2"]
+    check("기준 변경 뒤 측정은 2번 기준", len(f2) == 3 and all(r["기준번호"] == "2" for r in f2))
+    check("이전 과일은 1번 기준 그대로", all(r["기준번호"] == "1" for r in rec4.rows() if r["과일번호"] == "41"))
+    rec4.fruit("1", "실내등")
+    check("다시 잰 과일 1은 연결이 2번 기준으로 바뀜",
+          [r["기준번호"] for r in rec4.rows() if r["과일번호"] == "1"] == ["2", "2", "2"])
+    df2 = brix.load(path)
+    r2 = brix.reflectance(df2, brix.NIR)
+    check("brix.load: 각 측정을 자기 기준판으로 나눔(41번은 1번, 2번은 2번 기준)",
+          set(r2.loc[r2["fruit_id"] == "41", "session"]) == {"1"} and set(r2.loc[r2["fruit_id"] == "2", "session"]) == {"2"})
+
+    # 다음 날 열면 새 기준판을 찍을지 물음
+    log5 = []
+    rec5 = collect.Recorder(path, FakeBoard([rep(W)]), "2026-12-02", ask=scripted(["", "", "", "q"], log5),
+                            say=lambda s: None)
+    rec5.run()
+    check("다음 날: 「새로 찍을까요」 → 3번 기준(오늘)", any("새로 찍을까요" in x for x in log5)
+          and rec5.white()["기준번호"] == "3" and rec5.white()["측정일"] == "2026-12-02")
+
+# ---------- 옛 형식(v1.1·v1.2: 구분 열, 기준판도 같은 파일) 옮기기 ----------
+with tempfile.TemporaryDirectory() as d:
+    path = os.path.join(d, "측정.csv")
+    old_cols = ["구분", "과일번호", "환경", "거리(cm)", "반복(암실)", "지름(mm)", "경고", "측정일", "측정시각", "810원값"] \
+        + collect.OFF + collect.ON
+    vals = dict(zip(collect.OFF + collect.ON, W[0] + W[1]))
+    with open(path, "w", newline="", encoding="utf-8-sig") as f:
+        import csv as _csv
+        w = _csv.DictWriter(f, old_cols)
+        w.writeheader()
+        w.writerow({**vals, "구분": "기준판", "측정일": "2026-12-01"})
+        w.writerow({**vals, "구분": "과일", "과일번호": "1", "환경": "실내등", "거리(cm)": "5", "반복(암실)": "1", "지름(mm)": "70"})
+        w.writerow({**vals, "구분": "기준판", "측정일": "2026-12-01"})
+        w.writerow({**vals, "구분": "과일", "과일번호": "2", "환경": "실내등", "거리(cm)": "5", "반복(암실)": "1", "지름(mm)": "71"})
+    said = []
+    m = collect.Recorder(path, None, "2026-12-01", ask=scripted([], []), say=said.append)
+    check("옛 형식 옮기기: 기준판 2개는 기준판 파일로", len(m.refs()) == 2 and any("옛 형식" in x for x in said))
+    check("옛 형식 옮기기: 과일은 그 앞 기준판 번호로", [(r["과일번호"], r["기준번호"]) for r in m.rows()] == [("1", "1"), ("2", "2")])
+    check("옛 형식 원본 백업", os.path.exists(path + ".옛형식.bak"))
 
 # ---------- 이상값 경고 ----------
 ok = dict(zip(collect.OFF + collect.ON, W[0] + W[1]), **{"810원값": 20000})
@@ -227,9 +274,9 @@ try:
             collect.open_board = lambda dev, baud: (FakeBoard([rep(W)]), list(CH))
             collect.app_dir = lambda: d
             code = collect.main([], ask=scripted(["", "", "", "", "q"], []), say=lambda s: None)
-            rows = collect.Recorder(os.path.join(d, "측정.csv"), None, "x").rows()
+            refs = collect.Recorder(os.path.join(d, "측정.csv"), None, "x").refs()
             check("main: Enter만으로 기본값(측정.csv, 오늘 날짜)",
-                  code == 0 and len(rows) == 1 and rows[0]["측정일"] == collect.datetime.date.today().isoformat())
+                  code == 0 and len(refs) == 1 and refs[0]["측정일"] == collect.datetime.date.today().isoformat())
     finally:
         list_ports.comports, collect.open_board, collect.app_dir = orig
 except ImportError:

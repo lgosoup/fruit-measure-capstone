@@ -23,7 +23,15 @@ CHANNELS = [410, 435, 460, 485, 510, 535, 560, 585, 610, 645, 680, 705, 730, 760
 NIR = [730, 760, 810, 860, 900, 940]
 OFF = [f"OFF_{c}" for c in CHANNELS]
 ON = [f"ON_{c}" for c in CHANNELS]
-COLUMNS = ["구분", "과일번호", "환경", "거리(cm)", "반복(암실)", "지름(mm)", "경고", "측정일", "측정시각", "810원값"] + OFF + ON
+COLUMNS = ["과일번호", "환경", "거리(cm)", "반복(암실)", "지름(mm)", "기준번호", "경고", "측정일", "측정시각", "810원값"] + OFF + ON
+REF_COLUMNS = ["기준번호", "측정일", "측정시각", "거리(cm)", "경고", "810원값"] + OFF + ON
+WHITE_DISTANCE = 7  # 기준판은 항상 센서에서 7cm
+
+
+def ref_path(path):
+    """측정 파일 옆의 기준판 파일: 측정.csv → 측정_기준판.csv"""
+    base, ext = os.path.splitext(path)
+    return f"{base}_기준판{ext or '.csv'}"
 
 INDOOR, DARK = "실내등", "암실"
 STEPS = {INDOOR: [(5, 1), (7, 1), (9, 1)], DARK: [(7, 1), (7, 2), (7, 3)]}  # (거리 cm, 반복)
@@ -174,19 +182,60 @@ class Recorder:
         self.path, self.port, self.session = path, port, session
         self.ask, self.say = ask, say
         self.state = {"wl": list(CHANNELS)}
+        self.ref_path = ref_path(path)
+        if os.path.exists(path) and os.path.getsize(path) > 0:
+            self._migrate_old()
         if not os.path.exists(path) or os.path.getsize(path) == 0:
             self._write([])
+        if not os.path.exists(self.ref_path) or os.path.getsize(self.ref_path) == 0:
+            self._write_csv(self.ref_path, REF_COLUMNS, [])
+
+    def _migrate_old(self):
+        """v1.1·v1.2 파일(구분 열, 기준판도 같은 파일)을 새 형식으로: 기준판은 기준판 파일로,
+        과일 줄에는 그 앞에서 마지막으로 잰 기준판 번호를 붙인다. 옮기기 전 원본은 .옛형식.bak"""
+        with open(self.path, newline="", encoding="utf-8-sig") as f:
+            rd = csv.DictReader(f)
+            if "구분" not in (rd.fieldnames or []):
+                return
+            old = list(rd)
+        shutil.copyfile(self.path, self.path + ".옛형식.bak")
+        refs = self.refs() if os.path.exists(self.ref_path) and os.path.getsize(self.ref_path) else []
+        n = max([int(num(r["기준번호"]) or 0) for r in refs] or [0])
+        fruits, cur = [], ""
+        for r in old:
+            if r["구분"] == "기준판":
+                n += 1
+                cur = str(n)
+                refs.append({**r, "기준번호": cur, "거리(cm)": r.get("거리(cm)") or WHITE_DISTANCE})
+            elif r["구분"] == "과일":
+                fruits.append({**r, "기준번호": cur})
+        self._write_csv(self.ref_path, REF_COLUMNS, refs)
+        self._write(fruits)
+        self.say(f"옛 형식 파일을 새 형식으로 옮겼습니다(기준판 {n}개 → {os.path.basename(self.ref_path)}, "
+                 f"원본 {os.path.basename(self.path)}.옛형식.bak)")
 
     # 파일
     def rows(self):
         with open(self.path, newline="", encoding="utf-8-sig") as f:
             return list(csv.DictReader(f))
 
-    def _write(self, rows):
-        with open(self.path, "w", newline="", encoding="utf-8-sig") as f:  # 엑셀에서 한글이 안 깨지게 BOM
-            w = csv.DictWriter(f, COLUMNS, extrasaction="ignore")
+    @staticmethod
+    def _write_csv(path, columns, rows):
+        with open(path, "w", newline="", encoding="utf-8-sig") as f:  # 엑셀에서 한글이 안 깨지게 BOM
+            w = csv.DictWriter(f, columns, extrasaction="ignore")
             w.writeheader()
             w.writerows(rows)
+
+    def _write(self, rows):
+        self._write_csv(self.path, COLUMNS, rows)
+
+    def refs(self):
+        with open(self.ref_path, newline="", encoding="utf-8-sig") as f:
+            return list(csv.DictReader(f))
+
+    def _append_ref(self, row):
+        with open(self.ref_path, "a", newline="", encoding="utf-8") as f:
+            csv.DictWriter(f, REF_COLUMNS, extrasaction="ignore").writerow(row)
 
     def _append(self, row):
         with open(self.path, "a", newline="", encoding="utf-8") as f:  # 한 줄마다 바로 저장
@@ -208,7 +257,7 @@ class Recorder:
     def done_steps(self, fid, env, rows=None):
         rows = self.rows() if rows is None else rows
         return {self.step_of(r) for r in rows
-                if r["구분"] == "과일" and r["과일번호"] == fid and r["환경"] == env}
+                if r["과일번호"] == fid and r["환경"] == env}
 
     def complete(self, fid, env, rows=None):
         return set(STEPS[env]) <= self.done_steps(fid, env, rows)
@@ -216,23 +265,25 @@ class Recorder:
     def diameter_of(self, fid, rows=None):
         rows = self.rows() if rows is None else rows
         for r in reversed(rows):
-            if r["구분"] == "과일" and r["과일번호"] == fid and num(r["지름(mm)"]):
+            if r["과일번호"] == fid and num(r["지름(mm)"]):
                 return num(r["지름(mm)"])
         return None
 
     def white(self, rows=None):
-        rows = self.rows() if rows is None else rows
-        ws = [r for r in rows if r["구분"] == "기준판" and r["측정일"] == self.session]
-        return ws[-1] if ws else None
+        """지금 기준판 = 마지막으로 「기준 변경」에서 찍은 기준판(없으면 None)."""
+        refs = self.refs()
+        return refs[-1] if refs else None
+
+    def white_is_old(self):
+        w = self.white()
+        return w is not None and w["측정일"] != self.session
 
     def peers(self, env, dist, fid, rows):
-        """같은 환경·거리에서 앞서 잰 다른 귤들의 반사율(같은 측정일 기준판으로)."""
-        wh = self.white(rows)
-        if wh is None:
-            return []
-        return [reflectance(r, wh) for r in rows
-                if r["구분"] == "과일" and r["환경"] == env and r["과일번호"] != fid
-                and self.step_of(r)[0] == dist]
+        """같은 환경·거리에서 앞서 잰 다른 귤들의 반사율(각자 연결된 기준판으로)."""
+        refs = {r["기준번호"]: r for r in self.refs()}
+        return [reflectance(r, refs[r["기준번호"]]) for r in rows
+                if r["환경"] == env and r["과일번호"] != fid and self.step_of(r)[0] == dist
+                and r.get("기준번호") in refs]
 
     # 측정 한 번
     def _measure(self, label, white=None, peers=()):
@@ -249,15 +300,20 @@ class Recorder:
             if a != "r":
                 return vals, warn
 
+    def save_white(self, vals, warn):
+        """기준 변경: 새 기준판을 저장하고 이후 측정은 모두 이 기준으로."""
+        n = max([int(num(r["기준번호"]) or 0) for r in self.refs()] or [0]) + 1
+        self._append_ref({**vals, "기준번호": n, "거리(cm)": WHITE_DISTANCE, "경고": "; ".join(warn),
+                          "측정일": self.session, "측정시각": datetime.datetime.now().strftime("%H:%M:%S")})
+        return n
+
     def measure_white(self):
-        self.ask("기준판(백색판)을 놓고 Enter: ")
+        self.ask(f"기준 변경: 기준판(백색판)을 센서에서 {WHITE_DISTANCE}cm에 놓고 Enter: ")
         got = self._measure("기준판")
         if got is None:
             return
-        vals, warn = got
-        self._append({**vals, "구분": "기준판", "경고": "; ".join(warn), "측정일": self.session,
-                      "측정시각": datetime.datetime.now().strftime("%H:%M:%S")})
-        self.say("  기준판 저장")
+        n = self.save_white(*got)
+        self.say(f"  기준판 {n}번 저장. 다음 기준 변경 전까지 모든 측정은 이 기준으로 기록합니다")
 
     # 과일 하나
     def ask_diameter(self, fid, old=None):
@@ -285,7 +341,7 @@ class Recorder:
             if a.strip().lower() != "y":
                 return
             self._rewrite([r for r in self.rows()
-                           if not (r["구분"] == "과일" and r["과일번호"] == fid and r["환경"] == env)])
+                           if not (r["과일번호"] == fid and r["환경"] == env)])
         diameter = self.ask_diameter(fid, old)
         if diameter is None:
             return
@@ -311,19 +367,22 @@ class Recorder:
                 if real is None or not DISTANCE_RANGE[0] <= real <= DISTANCE_RANGE[1]:
                     self.say(f"  거리는 {DISTANCE_RANGE[0]}–{DISTANCE_RANGE[1]}cm 숫자로 입력하세요")
                     continue
-            got = self._measure(f"과일 {fid} {env} {label}", self.white(rows), self.peers(env, dist, fid, rows))
+            wh = self.white()
+            if wh is None:
+                self.say("  기준판이 없습니다. 목차에서 w(기준 변경)로 먼저 찍으세요")
+                return
+            got = self._measure(f"과일 {fid} {env} {label}", wh, self.peers(env, dist, fid, rows))
             if got is None:
                 continue
             vals, warn = got
-            self._append({**vals, "구분": "과일", "과일번호": fid, "환경": env, "거리(cm)": f"{real:g}",
+            self._append({**vals, "기준번호": wh["기준번호"], "과일번호": fid, "환경": env, "거리(cm)": f"{real:g}",
                           "반복(암실)": rep, "지름(mm)": f"{diameter:g}", "경고": "; ".join(warn),
                           "측정일": self.session, "측정시각": datetime.datetime.now().strftime("%H:%M:%S")})
 
     def undo_last(self, fid=None, env=None):
         """마지막에 저장한 과일 측정 1줄을 지운다(fid·env를 주면 그 과일 것만). 지운 줄 반환."""
         rows = self.rows()
-        idx = [i for i, r in enumerate(rows) if r["구분"] == "과일"
-               and (fid is None or (r["과일번호"] == fid and r["환경"] == env))]
+        idx = [i for i, r in enumerate(rows) if fid is None or (r["과일번호"] == fid and r["환경"] == env)]
         if not idx:
             return None
         r = rows.pop(idx[-1])
@@ -370,16 +429,21 @@ class Recorder:
             self.fruit(fid, env)
 
     def run(self):
-        self.say(f"측정일 {self.session}, 저장 {self.path}")
+        self.say(f"측정일 {self.session}, 저장 {self.path} (기준판 {os.path.basename(self.ref_path)})")
         if self.white() is None:
             self.measure_white()
+        elif self.white_is_old():
+            w = self.white()
+            if self.ask(f"지금 기준판은 {w['측정일']}에 찍은 {w['기준번호']}번입니다. 새로 찍을까요? (Y/n): ").strip().lower() != "n":
+                self.measure_white()
         while True:
             rows = self.rows()
-            self.say("\n===== 목차 =====")
+            w = self.white()
+            self.say("\n===== 목차 =====" + (f"  (지금 기준판 {w['기준번호']}번, {w['측정일']} {w['측정시각']})" if w else "  (기준판 없음)"))
             for i, g in enumerate(GROUPS, start=1):
                 n, total = self.progress(g, rows)
                 self.say(f"  {i}) {g[0]}  (완료 {n}/{total})")
-            a = self.ask("번호 선택 (w=기준판 다시, q=끝): ").strip().lower()
+            a = self.ask("번호 선택 (w=기준 변경, q=끝): ").strip().lower()
             if a == "q":
                 break
             if a == "w":

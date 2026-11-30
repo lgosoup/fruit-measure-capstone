@@ -10,6 +10,7 @@
 """
 import argparse
 import json
+import os
 import sys
 
 import numpy as np
@@ -311,6 +312,8 @@ INDOOR = "실내등"
 def from_korean(df):
     """측정 프로그램(collect.py)의 한글 열 파일을 모델 안에서 쓰는 이름으로 바꾼다."""
     df = df.rename(columns=KO_COLUMNS)
+    if "kind" not in df:  # 새 형식: 측정 파일에는 과일만(기준판은 따로)
+        df["kind"] = "과일"
     df["kind"] = df["kind"].map({"과일": "fruit", "기준판": "white"}).fillna(df["kind"])
     df["distance_mm"] = pd.to_numeric(df.pop("거리(cm)"), errors="coerce") * 10
     df = df.rename(columns={f"OFF_{c}": f"off_{c}" for c in CHANNELS} | {f"ON_{c}": f"on_{c}" for c in CHANNELS})
@@ -323,9 +326,19 @@ def load(path, brix_path=None):
     """측정 CSV를 읽는다(영문 열 또는 측정 프로그램의 한글 열).
     brix_path(「과일번호,당도」 또는 「fruit_id,brix」 표)가 있으면 과일 번호로 Brix를 채운다."""
     df = pd.read_csv(path, encoding="utf-8-sig",
-                     dtype={"fruit_id": str, "과일번호": str, "session": str, "측정일": str})
-    if "구분" in df:
+                     dtype={"fruit_id": str, "과일번호": str, "session": str, "측정일": str, "기준번호": str})
+    if "과일번호" in df:
         df = from_korean(df)
+        if "기준번호" in df:  # 새 형식: 기준판은 「측정_기준판.csv」, 각 측정 줄의 기준번호로 연결
+            base, ext = os.path.splitext(path)
+            rp = f"{base}_기준판{ext or '.csv'}"
+            if not os.path.exists(rp):
+                raise ValueError(f"기준판 파일이 없습니다: {rp}")
+            ref = from_korean(pd.read_csv(rp, encoding="utf-8-sig", dtype={"기준번호": str, "측정일": str}))
+            ref["kind"] = "white"
+            df["session"] = df["기준번호"]
+            ref["session"] = ref["기준번호"]
+            df = pd.concat([df, ref], ignore_index=True)
     for col in ["kind", "session", "mode", "fruit_id"]:
         if col not in df:
             raise ValueError(f"열이 없습니다: {col}")

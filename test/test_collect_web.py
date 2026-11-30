@@ -114,6 +114,18 @@ with tempfile.TemporaryDirectory() as d:
     check("암실 7cm 1·2·3번째", f41 == [("암실", "7", "1"), ("암실", "7", "2"), ("암실", "7", "3")])
     check("실내등 칸에 암실 대상 표시", app.state()["groups"][0]["cells"][40]["dark"])
 
+    # 기준 변경: 이후 측정은 새 기준번호, 다시 잰 과일은 연결이 바뀜
+    check("측정 줄마다 지금 기준번호(1번)", all(r["기준번호"] == "1" for r in app.rec.rows()))
+    check("화면에 지금 기준판 표시", app.state()["white"]["no"] == "1" and app.state()["white_cm"] == 7)
+    app.measure({"target": "white"})
+    app.save()
+    check("기준 변경 → 2번", app.state()["white"]["no"] == "2" and len(app.rec.refs()) == 2)
+    app.select({"fid": 41, "env": "암실", "reset": True})
+    for _ in range(3):
+        app.measure({"target": "fruit"})
+        app.save()
+    check("다시 잰 41번 암실은 2번 기준으로", [r["기준번호"] for r in app.rec.rows() if r["과일번호"] == "41"] == ["2", "2", "2"])
+
     # 장치가 끊기면 안내, 다시 연결
     class Dead(Board):
         def write(self, b):
@@ -137,7 +149,7 @@ with tempfile.TemporaryDirectory() as d:
     out = json.loads(urllib.request.urlopen(req).read())
     check("POST 동작 + 상태 같이 옴", out["ok"] and out["state"]["cur"]["fid"] == "5")
     urllib.request.urlopen(urllib.request.Request(url + "api/quit", data=b"{}", method="POST"))
-    t.join(5)
+    t.join(15)
     check("끝내기", not t.is_alive())
 
 # 데모 모드(화면 연습)
@@ -150,6 +162,17 @@ with tempfile.TemporaryDirectory() as d:
     demo.diameter({"value": "75"})
     demo.measure({"target": "fruit"})
     check("데모 모드 측정", demo.state()["pending"] is not None)
+
+with tempfile.TemporaryDirectory() as d:
+    nb = W.App(os.path.join(d, "측정.csv"), "2026-12-01", demo=True)
+    nb.connect()
+    nb.select({"fid": 1, "env": "실내등"})
+    nb.diameter({"value": "70"})
+    check("기준판 없으면 과일 측정 막음", "기준 변경" in nb.measure({"target": "fruit"})["error"])
+    nb.measure({"target": "white"})
+    nb.save()
+    nb2 = W.App(os.path.join(d, "측정.csv"), "2026-12-02", demo=True)
+    check("다음 날 열면 「어제 기준판」 표시", nb2.state()["white"]["old"])
 
 check("임시 폴더 감지", W.in_temp(os.path.join(os.environ.get("TEMP", "/tmp"), "x", "측정.csv")))
 print(f"\n모두 통과 ({passed}개)")

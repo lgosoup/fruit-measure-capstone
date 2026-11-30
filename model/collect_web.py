@@ -113,7 +113,7 @@ class App:
 
     def state(self, _=None):
         rows = self.rec.rows()
-        white = self.rec.white(rows)
+        white = self.rec.white()
         groups = []
         for name, ids, env in C.GROUPS:
             cells = []
@@ -122,19 +122,21 @@ class App:
                 cells.append({"id": i, "done": n, "dark": env == C.INDOOR and i in C.DARK_IDS})
             groups.append({"name": name, "env": env, "total": len(ids),
                            "complete": sum(c["done"] >= len(C.STEPS[env]) for c in cells), "cells": cells})
-        recent = [r for r in rows if r["구분"] in ("과일", "기준판")][-8:][::-1]
+        recent = rows[-8:][::-1]
         p = self.pending
         return {
             "session": self.rec.session, "path": os.path.relpath(self.rec.path, C.app_dir()), "demo": self.demo,
             "temp": in_temp(self.rec.path),
             "connected": self.port is not None, "device": getattr(self, "device_name", "") or ("데모" if self.demo else ""),
             "error": self.error,
-            "white": white["측정시각"] if white else "",
+            "white": white and {"no": white["기준번호"], "date": white["측정일"], "time": white["측정시각"],
+                                "old": white["측정일"] != self.rec.session},
+            "white_cm": C.WHITE_DISTANCE,
             "groups": groups, "steps": {k: len(v) for k, v in C.STEPS.items()},
             "cur": self.cur and {**self.cur, "step": self.step_info(rows)},
             "pending": p and {"target": p["target"], "label": p["label"], "warn": p["warn"],
                               "nir": [{"c": c, "v": C.net(p["vals"], c)} for c in C.NIR]},
-            "recent": [{"kind": r["구분"], "fid": r["과일번호"], "env": r["환경"], "dist": r["거리(cm)"],
+            "recent": [{"ref": r["기준번호"], "fid": r["과일번호"], "env": r["환경"], "dist": r["거리(cm)"],
                         "rep": r["반복(암실)"], "warn": r["경고"], "time": r["측정시각"]} for r in recent],
             "msgs": self.msgs[-5:],
         }
@@ -147,7 +149,7 @@ class App:
             return {"ok": False, "confirm": f"{fid}번 {env}은 이미 다 쟀습니다. 이전 기록을 지우고 다시 잴까요? (백업 남음)"}
         old = self.rec.diameter_of(fid, rows)
         if a.get("reset"):
-            self.rec._rewrite([r for r in rows if not (r["구분"] == "과일" and r["과일번호"] == fid and r["환경"] == env)])
+            self.rec._rewrite([r for r in rows if not (r["과일번호"] == fid and r["환경"] == env)])
             self.msgs.append(f"{fid}번 {env} 이전 기록 지움(백업 남음)")
         self.cur, self.pending = {"fid": fid, "env": env, "diameter": old}, None
         return {"ok": True}
@@ -168,13 +170,15 @@ class App:
             return {"ok": False, "error": "장치가 연결되지 않았습니다. 「연결」을 누르세요"}
         target = a.get("target", "fruit")
         rows = self.rec.rows()
-        meta = {"target": target, "dist": None, "rep": None, "label": "기준판"}
+        meta = {"target": target, "dist": None, "rep": None, "label": f"새 기준판({C.WHITE_DISTANCE}cm)"}
         white, peers = None, ()
         if target == "fruit":
             if not self.cur:
                 return {"ok": False, "error": "과일 번호를 먼저 고르세요"}
             if not self.cur.get("diameter"):
                 return {"ok": False, "error": "지름을 먼저 입력하세요"}
+            if self.rec.white() is None:
+                return {"ok": False, "error": "기준판이 없습니다. 「기준 변경」으로 먼저 찍으세요"}
             st = self.step_info(rows)
             if st["complete"]:
                 return {"ok": False, "error": "이 과일은 다 쟀습니다. 다음 번호를 고르세요"}
@@ -185,7 +189,7 @@ class App:
             env = self.cur["env"]
             meta.update(dist=real, rep=st["rep"],
                         label=f"{self.cur['fid']}번 · {env} · {st['dist']}cm" + (f" {st['rep']}번째" if env == C.DARK else ""))
-            white, peers = self.rec.white(rows), self.rec.peers(env, st["dist"], self.cur["fid"], rows)
+            white, peers = self.rec.white(), self.rec.peers(env, st["dist"], self.cur["fid"], rows)
         if target == "fruit" and self.demo:  # 데모: 거리에 따라 어둡게
             self.port.next_level = 1000.0 * (5.0 / meta["dist"]) ** 2 * 0.3
         elif target == "white" and self.demo:
@@ -206,11 +210,11 @@ class App:
         now = datetime.datetime.now().strftime("%H:%M:%S")
         base = {**p["vals"], "경고": "; ".join(p["warn"]), "측정일": self.rec.session, "측정시각": now}
         if p["target"] == "white":
-            self.rec._append({**base, "구분": "기준판"})
-            self.msgs.append("기준판 저장")
+            n = self.rec.save_white(p["vals"], p["warn"])
+            self.msgs.append(f"기준판 {n}번 저장 → 이제부터 이 기준")
         else:
             c = self.cur
-            self.rec._append({**base, "구분": "과일", "과일번호": c["fid"], "환경": c["env"], "거리(cm)": f"{p['dist']:g}",
+            self.rec._append({**base, "기준번호": self.rec.white()["기준번호"], "과일번호": c["fid"], "환경": c["env"], "거리(cm)": f"{p['dist']:g}",
                               "반복(암실)": p["rep"], "지름(mm)": f"{c['diameter']:g}"})
         self.pending = None
         return {"ok": True}
@@ -366,7 +370,8 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:5px 6px;b
 </style></head><body>
 <header><b>귤 측정 기록</b><span id="h-date" class="pill"></span><span id="h-dev" class="pill"></span><span id="h-white" class="pill"></span>
 <span class="sp"></span><span id="h-file" class="muted" style="font-size:12.5px"></span>
-<button id="b-connect">연결</button><button id="b-white">기준판 재기</button><button id="b-quit">끝내기</button></header>
+<button id="b-connect">연결</button><button id="b-white">기준 변경</button><button id="b-quit">끝내기</button></header>
+<div id="oldref" class="err" style="display:none"></div>
 <div id="tmp" class="err" style="display:none">⚠ 압축 파일 안에서 바로 실행한 것 같습니다. 이대로 재면 기록이 임시 폴더에 저장되어 사라질 수 있습니다. 「끝내기」 후 ZIP을 <b>압축 풀기</b>한 폴더에서 fruit-collect.exe를 다시 실행하세요.</div>
 <div id="err" class="err" style="display:none"></div>
 <main>
@@ -401,7 +406,10 @@ function render(){
   if(!S) return;
   $('h-date').textContent='측정일 '+S.session+(S.demo?' · 데모':'');
   const d=$('h-dev'); d.textContent=S.connected?('장치 연결됨 '+S.device):'장치 연결 안 됨'; d.className='pill '+(S.connected?'ok':'bad');
-  const w=$('h-white'); w.textContent=S.white?('오늘 기준판 '+S.white):'오늘 기준판 없음'; w.className='pill '+(S.white?'ok':'bad');
+  const w=$('h-white'), W=S.white; w.textContent=W?(`지금 기준판 ${W.no}번 (${W.date.slice(5)} ${W.time.slice(0,5)})`):'기준판 없음';
+  w.className='pill '+(W&&!W.old?'ok':'bad');
+  $('oldref').style.display=W&&W.old?'block':'none';
+  if(W&&W.old) $('oldref').textContent=`지금 기준판은 ${W.date}에 찍은 ${W.no}번입니다. 오늘 처음이면 「기준 변경」으로 새로 찍으세요(센서에서 ${S.white_cm}cm).`;
   $('h-file').textContent='저장: '+S.path; $('tmp').style.display=S.temp?'block':'none'; $('b-connect').style.display=S.connected?'none':'';
   $('b-white').disabled=busy||!S.connected||!!S.pending;
   // 탭과 칸
@@ -414,9 +422,9 @@ function render(){
 function renderPanel(){
   const p=$('panel'), c=S.cur, P=S.pending;
   let h='';
-  if(P && P.target==='white'){ h+=`<div class="now">기준판</div><div class="step">값을 확인하고 저장하세요</div>`; }
+  if(P && P.target==='white'){ h+=`<div class="now">기준 변경</div><div class="step">새 기준판 값을 확인하고 저장하세요. 저장하면 다음 기준 변경 전까지 모든 측정이 이 기준으로 기록됩니다.</div>`; }
   else if(!c){ const g=S.groups[tab], n=nextIn(g);
-    h+=`<div class="now muted" style="font-size:22px">${S.white?'과일 번호를 고르세요':'먼저 기준판을 재세요'}</div>
+    h+=`<div class="now muted" style="font-size:22px">${S.white?'과일 번호를 고르세요':`먼저 「기준 변경」으로 기준판을 찍으세요 (센서에서 ${S.white_cm}cm)`}</div>
         <div class="step">왼쪽 칸을 누르거나 번호를 입력${n?` · 다음 안 잰 번호 <b>${n}</b>`:''}</div>
         <div class="row"><div><label>과일 번호</label><input id="i-fid" inputmode="numeric" value="${n||''}"></div>
         <button class="pri" id="b-go">시작<kbd>Enter</kbd></button></div>`; }
@@ -442,9 +450,9 @@ function renderPanel(){
   const fid=$('i-fid'); if(fid){ fid.focus(); fid.select(); }
 }
 function renderRecent(){
-  $('recent').innerHTML='<tr><th>시각</th><th>번호</th><th>환경</th><th>거리</th><th>경고</th></tr>'+S.recent.map(r=>
-    `<tr><td>${r.time}</td><td>${r.kind==='기준판'?'기준판':r.fid}</td><td>${r.env||''}</td><td>${r.dist?r.dist+'cm'+(r.env==='암실'?' '+r.rep+'번째':''):''}</td><td class="w">${r.warn||''}</td></tr>`).join('')
-    +(S.msgs.length?`<tr><td colspan="5" class="muted">${S.msgs[S.msgs.length-1]}</td></tr>`:'');
+  $('recent').innerHTML='<tr><th>시각</th><th>번호</th><th>환경</th><th>거리</th><th>기준</th><th>경고</th></tr>'+S.recent.map(r=>
+    `<tr><td>${r.time}</td><td>${r.fid}</td><td>${r.env}</td><td>${r.dist}cm${r.env==='암실'?' '+r.rep+'번째':''}</td><td>${r.ref}번</td><td class="w">${r.warn||''}</td></tr>`).join('')
+    +(S.msgs.length?`<tr><td colspan="6" class="muted">${S.msgs[S.msgs.length-1]}</td></tr>`:'');
 }
 async function selectFid(id){ const g=S.groups[tab]; await api('select',{fid:id,env:g.env}); focusDia(); }
 function focusDia(){ const d=$('i-dia'); if(d&&!d.value){ d.focus(); } }
@@ -455,7 +463,7 @@ document.addEventListener('click',async e=>{ const t=e.target.closest('[data-t],
   if(t.dataset.t!==undefined){ tab=+t.dataset.t; render(); return; }
   if(t.dataset.id){ return selectFid(+t.dataset.id); }
   const id=t.id;
-  if(id==='b-connect') api('connect'); else if(id==='b-white') api('measure',{target:'white'});
+  if(id==='b-connect') api('connect'); else if(id==='b-white'){ if(await ask(`기준판(백색판)을 센서에서 ${S.white_cm}cm에 놓았나요? 측정합니다.`)) api('measure',{target:'white'}); }
   else if(id==='b-quit'){ if(await ask('끝낼까요? (저장은 이미 되어 있습니다)')){ await fetch('/api/quit',{method:'POST'}); document.body.innerHTML='<p style="padding:30px;font-size:18px">끝났습니다. 이 탭을 닫아도 됩니다.</p>'; } }
   else if(id==='b-go'){ const v=$('i-fid').value.trim(); if(v) selectFid(+v); }
   else if(id==='b-next'){ selectFid(nextIn(S.groups[tab])); }
