@@ -7,6 +7,7 @@ import sys
 import tempfile
 
 import numpy as np
+import pandas as pd
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "model"))
 import brix  # noqa: E402
@@ -196,5 +197,33 @@ check("신호 0 이하 측정만 예측 안 함", np.isnan(out.loc[i, "brix_pred
 # 15. 학습·비교는 계획대로 근적외선 6채널만
 cmp_ch = list(brix.compare(few)["noncontact"]["channels"])
 check("비교는 근적외선 채널만", cmp_ch == brix.NIR, str(cmp_ch))
+
+# 16. 측정 프로그램(collect.py)의 한글 열 파일: 실내등만 학습, 거리별 오차, 암실은 비교에서 따로
+_place = sample_data.PLACE_SD
+sample_data.PLACE_SD = 0.0  # 여기서는 파일 읽기·학습 연결만 본다(놓는 오차의 영향은 README 「거리 정확도」)
+ko, _ = sample_data.make(60, seed=7, modes=("noncontact",), distances=(50.0, 70.0, 90.0))
+sample_data.PLACE_SD = _place
+ko = ko.assign(light=ko["kind"].map({"fruit": "실내등"}))
+fr_ko = ko["kind"] == "fruit"
+ko.loc[fr_ko, "distance_mm"] = ko.loc[fr_ko, "rep"].map({1: 50.0, 2: 70.0, 3: 90.0})  # 기록은 계획 거리(실제 ±3mm)
+dark = ko[(ko["kind"] == "fruit") & (ko["rep"] == 2)].copy()
+dark["light"] = "암실"
+dark[[f"on_{c}" for c in brix.CHANNELS]] = 1.0  # 학습에 섞이면 망가지는 값
+ko = pd.concat([ko, dark], ignore_index=True)
+ko_csv = ko.rename(columns={"kind": "구분", "fruit_id": "과일번호", "light": "환경", "rep": "반복(암실)",
+                            "diameter_mm": "지름(mm)", "session": "측정일"})
+ko_csv["구분"] = ko_csv["구분"].map({"fruit": "과일", "white": "기준판"})
+ko_csv["거리(cm)"] = ko_csv.pop("distance_mm") / 10
+ko_csv = ko_csv.rename(columns={f"on_{c}": f"ON_{c}" for c in brix.CHANNELS} | {f"off_{c}": f"OFF_{c}" for c in brix.CHANNELS})
+with tempfile.TemporaryDirectory() as d:
+    kp, bp = os.path.join(d, "k.csv"), os.path.join(d, "b.csv")
+    ko_csv.drop(columns=["brix", "mode"]).to_csv(kp, index=False, encoding="utf-8-sig")
+    ko[ko["kind"] == "fruit"].groupby("fruit_id")["brix"].first().rename_axis("과일번호").rename("당도").to_csv(bp, encoding="utf-8-sig")
+    km = brix.train(brix.load(kp, bp), "noncontact")[0]
+km_r = km["report"]
+check("한글 파일: 실내등만 학습(암실 줄 제외)", km_r["rows"] == 180 and km_r["skipped"] == [], f"측정 {km_r['rows']}번")
+check("한글 파일: 거리별 오차 50·70·90mm", list(km_r["cv_by_distance"]) == ["50mm", "70mm", "90mm"],
+      str(list(km_r["cv_by_distance"])))
+check("한글 파일: 당도 추정", km_r["cv"]["r2"] > 0.5, f"R² {km_r['cv']['r2']:.2f}")
 
 print(f"\n모두 통과 ({passed}개)")

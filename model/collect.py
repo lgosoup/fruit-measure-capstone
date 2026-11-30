@@ -1,168 +1,395 @@
-"""측정 기록: 하드웨어(시리얼) → 노트북 → CSV(README 「측정 데이터 형식」)에 한 번 잴 때마다 한 줄씩 바로 저장.
+"""측정 기록: 하드웨어(시리얼) → 노트북 → CSV. 잴 때마다 한 줄씩 바로 저장.
 
-exe(fruit-collect.exe)를 더블클릭하거나: python -X utf8 model/collect.py [측정.csv] [--port COM3] [--session 이름]
-  포트는 자동으로 찾고, 파일 이름·세션은 Enter면 기본값(측정.csv, 오늘 날짜). 파이썬으로 돌릴 땐 pip install pyserial
+fruit-collect.exe를 더블클릭하거나: python -X utf8 model/collect.py [측정.csv] [--port COM3] [--session 2026-12-01]
+  포트는 자동으로 찾고, 파일 이름·측정일은 Enter면 기본값(측정.csv, 오늘 날짜). 파이썬으로 돌릴 땐 pip install pyserial
 
 흐름
-  1. 세션 시작: 백색판을 재서 kind=white 줄 저장(언제든 w로 다시 잴 수 있음)
-  2. 과일마다: 과일 번호, 지름(mm) 입력 → 반복 1·2·3을 50·80·110mm에서 잼
-     거리는 Enter면 그대로, 실제로 다르면 숫자 입력
-  3. 잰 뒤 근적외선 값을 보여 줌 → Enter=저장, r=다시 재기
-     켠 값이 끈 값보다 크지 않은 채널이 있으면 경고(다시 재기 권장)
-  Brix는 여기서 넣지 않는다. 나중에 「fruit_id,brix」 표로 받아 brix.py --brix로 합친다.
+  기준판 측정 → 목차(1–80 / 81–160 / 161–240 / 검증 241–300 / 암실) → 과일 번호(Enter = 다음 번호) → 지름
+  실내등: 5·7·9cm에서 한 번씩. 암실: 7cm에서 3번.
+  잴 때마다 값과 경고를 보여 주고 Enter=저장, r=다시 재기, u=한 단계 되돌리기(저장한 것 지움, 백업 남김).
+  당도(Brix)는 여기서 넣지 않는다. 나중에 「과일번호,당도」 표로 받아 brix.py --brix로 합친다.
 
-펌웨어는 아무 글자나 받으면 한 번 재고 「off 18개, on 18개」 한 줄을 보낸다(펌웨어코드.c++).
+펌웨어(학습/펌웨어.c++): 글자를 받으면 「# raw810=값」, 「번호,OFF,값18개」, 「번호,ON,값18개」를 보낸다.
 """
 import argparse
 import csv
 import datetime
 import os
+import shutil
+import statistics
 import sys
 
 CHANNELS = [410, 435, 460, 485, 510, 535, 560, 585, 610, 645, 680, 705, 730, 760, 810, 860, 900, 940]
 NIR = [730, 760, 810, 860, 900, 940]
-DEFAULT_ORDER = [f"off_{c}" for c in CHANNELS] + [f"on_{c}" for c in CHANNELS]  # 펌웨어 헤더 순서
-COLUMNS = (["kind", "session", "mode", "fruit_id", "rep", "distance_mm", "diameter_mm", "brix"]
-           + [f"on_{c}" for c in CHANNELS] + [f"off_{c}" for c in CHANNELS] + ["time"])
-PLAN_DISTANCES = [50.0, 80.0, 110.0]
+OFF = [f"OFF_{c}" for c in CHANNELS]
+ON = [f"ON_{c}" for c in CHANNELS]
+COLUMNS = ["구분", "과일번호", "환경", "거리(cm)", "반복(암실)", "지름(mm)", "경고", "측정일", "측정시각", "810원값"] + OFF + ON
 
+INDOOR, DARK = "실내등", "암실"
+STEPS = {INDOOR: [(5, 1), (7, 1), (9, 1)], DARK: [(7, 1), (7, 2), (7, 3)]}  # (거리 cm, 반복)
+DARK_IDS = list(range(41, 51)) + list(range(141, 151)) + list(range(261, 271))
+GROUPS = [("1–80", list(range(1, 81)), INDOOR), ("81–160", list(range(81, 161)), INDOOR),
+          ("161–240", list(range(161, 241)), INDOOR), ("검증 241–300", list(range(241, 301)), INDOOR),
+          ("암실 7cm (41–50, 141–150, 261–270)", DARK_IDS, DARK)]
+
+# 이상값 경고 기준
+RAW_SATURATION = 60000   # 810nm 원값이 이 이상이면 포화에 가까움(최대 65535)
+AMBIENT_MAX = 0.3        # 근적외선 끈 값 ÷ 켠 값이 이 이상이면 빛이 새어 들어옴
+PEER_MIN = 10            # 같은 환경·거리에서 이만큼 모이면 앞 귤들과 비교
+PEER_Z, PEER_REL = 5.0, 0.25  # 가운데값에서 (흩어짐의 5배) 그리고 (25%) 넘게 벗어나면 경고
+DIAMETER_RANGE = (40, 120)
+DISTANCE_RANGE = (3, 12)
+
+
+# ---------- 펌웨어 줄 읽기 ----------
 
 def parse_header(line):
-    """펌웨어 CSV 헤더면 열 순서를, 아니면 None. 앞에 붙은 깨진 글자(보드 켜질 때 잡음)는 무시."""
-    i = line.find("off_")
-    j = line.find("on_")
-    start = min(k for k in (i, j) if k >= 0) if (i >= 0 or j >= 0) else -1
-    if start < 0:
-        return None
-    cols = [c.strip() for c in line[start:].split(",")]
-    return cols if set(DEFAULT_ORDER) <= set(cols) else None
-
-
-def parse_values(line, order):
-    """측정값 줄이면 {열 이름: 값}, 아니면(READY 안내, 오류 문구 등) None."""
-    parts = [p.strip() for p in line.strip().split(",")]
-    if len(parts) != len(order):
+    """「no,type,410,…,940」 헤더면 파장 목록, 아니면 None. 앞에 붙은 깨진 글자는 무시."""
+    i = line.find("no,type,")
+    if i < 0:
         return None
     try:
-        vals = [float(p) for p in parts]
+        wl = [int(x) for x in line[i:].strip().split(",")[2:]]
     except ValueError:
         return None
-    return dict(zip(order, vals))
+    return wl if sorted(wl) == sorted(CHANNELS) else None
 
 
-def measure(port, order, timeout_lines=50, max_empty=5):
-    """펌웨어에 한 번 재라고 보내고 측정값 한 줄을 받는다. 헤더가 다시 오면 열 순서를 갱신."""
-    port.reset_input_buffer()  # 이전에 남은 줄은 버림
-    port.write(b"m")  # 줄바꿈을 같이 보내면 펌웨어가 한 번 더 잴 수 있어 한 글자만
+def parse_row(line, wl):
+    """「번호,OFF|ON,값…」이면 (번호, 종류, {파장: 값}), 아니면 None."""
+    parts = [p.strip() for p in line.strip().split(",")]
+    if len(parts) != 2 + len(wl) or parts[1] not in ("OFF", "ON"):
+        return None
+    try:
+        return parts[0], parts[1], dict(zip(wl, (float(p) for p in parts[2:])))
+    except ValueError:
+        return None
+
+
+def measure(port, state, timeout_lines=50, max_empty=5):
+    """펌웨어에 한 번 재라고 보내고 OFF·ON 한 쌍을 받는다. state["wl"]은 헤더의 파장 순서."""
+    port.reset_input_buffer()
+    port.write(b"m")
+    raw810, off = None, None
     empty = 0
     for _ in range(timeout_lines):
-        raw = port.readline()
-        if not raw:  # 포트 timeout(3초)마다 빈 값. max_empty번(약 15초) 연속이면 포기
+        b = port.readline()
+        if not b:  # 포트 timeout(3초)마다 빈 값. max_empty번 연속이면 포기
             empty += 1
             if empty >= max_empty:
                 break
             continue
-        line = raw.decode("utf-8", errors="replace")
-        cols = parse_header(line)
-        if cols:
-            order[:] = cols
+        line = b.decode("utf-8", errors="replace")
+        wl = parse_header(line)
+        if wl:
+            state["wl"] = wl
             continue
-        vals = parse_values(line, order)
-        if vals:
-            return vals
-    raise TimeoutError("측정값이 오지 않습니다. 포트·펌웨어를 확인하세요.")
+        s = line.strip()
+        if s.startswith("#"):
+            if "ERROR" in s:
+                raise RuntimeError(s.lstrip("# "))
+            if s.startswith("# raw810="):
+                try:
+                    raw810 = float(s.split("=", 1)[1])
+                except ValueError:
+                    pass
+            continue
+        row = parse_row(s, state["wl"])
+        if not row:
+            continue
+        no, kind, vals = row
+        if kind == "OFF":
+            off = (no, vals)
+        elif off and off[0] == no:
+            out = {f"OFF_{c}": off[1][c] for c in CHANNELS}
+            out.update({f"ON_{c}": vals[c] for c in CHANNELS})
+            out["810원값"] = f"{raw810:g}" if raw810 is not None else ""
+            return out
+    raise TimeoutError("측정값이 오지 않습니다. USB 연결과 펌웨어를 확인하세요.")
 
 
-def low_channels(vals):
-    """근적외선 중 켠 값이 끈 값보다 크지 않은 채널."""
-    return [c for c in NIR if not vals[f"on_{c}"] - vals[f"off_{c}"] > 0]
+# ---------- 이상값 ----------
+
+def net(vals, c):
+    return float(vals[f"ON_{c}"]) - float(vals[f"OFF_{c}"])
+
+
+def reflectance(vals, white):
+    """근적외선 채널별 (켠−끈) ÷ 기준판(켠−끈). 기준판 신호가 0 이하인 채널은 뺀다."""
+    out = {}
+    for c in NIR:
+        w = net(white, c)
+        if w > 0:
+            out[c] = net(vals, c) / w
+    return out
+
+
+def warnings(vals, white=None, peers=()):
+    """측정 하나에 대한 경고 목록. peers: 같은 환경·거리에서 앞서 잰 귤들의 반사율(dict) 목록."""
+    w = []
+    low = [c for c in NIR if not net(vals, c) > 0]
+    if low:
+        w.append(f"신호 0 이하({','.join(map(str, low))}nm)")
+    raw = vals.get("810원값", "")
+    if raw != "" and float(raw) >= RAW_SATURATION:
+        w.append(f"810nm 포화 가까움(원값 {float(raw):.0f})")
+    on = sum(float(vals[f"ON_{c}"]) for c in NIR)
+    off = sum(float(vals[f"OFF_{c}"]) for c in NIR)
+    if on > 0 and off / on >= AMBIENT_MAX:
+        w.append(f"주변광 많음(끈 값이 켠 값의 {off / on:.0%})")
+    if white is not None and len(peers) >= PEER_MIN:
+        r = reflectance(vals, white)
+        odd = []
+        for c, x in r.items():
+            xs = [p[c] for p in peers if c in p]
+            if len(xs) < PEER_MIN:
+                continue
+            med = statistics.median(xs)
+            mad = statistics.median(abs(v - med) for v in xs) * 1.4826
+            if abs(x - med) > PEER_Z * mad and abs(x - med) > PEER_REL * abs(med):
+                odd.append(c)
+        if odd:
+            w.append(f"앞 귤들과 많이 다름({','.join(map(str, odd))}nm)")
+    return w
 
 
 def summary(vals):
-    return "  ".join(f"{c}:{vals[f'on_{c}'] - vals[f'off_{c}']:.1f}" for c in NIR)
+    return "  ".join(f"{c}:{net(vals, c):.1f}" for c in NIR)
+
+
+# ---------- 기록 ----------
+
+def num(s):
+    try:
+        return float(s)
+    except (TypeError, ValueError):
+        return None
 
 
 class Recorder:
-    """입력(ask)·출력(say)·포트를 받아 측정 흐름을 돌린다(테스트에서는 가짜로 바꿔 끼움)."""
+    """입력(ask)·출력(say)·포트를 받아 측정 흐름을 돌린다(테스트에서는 가짜로 바꿔 끼움).
+    무엇을 쟀는지는 파일이 기준이다(되돌리기·이어서 재기 모두 파일을 다시 읽어 판단)."""
 
-    def __init__(self, path, port, session, mode="noncontact", ask=input, say=print):
-        self.path, self.port, self.session, self.mode = path, port, session, mode
+    def __init__(self, path, port, session, ask=input, say=print):
+        self.path, self.port, self.session = path, port, session
         self.ask, self.say = ask, say
-        self.order = list(DEFAULT_ORDER)
-        self.seen = self._existing_fruits()
+        self.state = {"wl": list(CHANNELS)}
         if not os.path.exists(path) or os.path.getsize(path) == 0:
-            with open(path, "w", newline="", encoding="utf-8") as f:
-                csv.writer(f).writerow(COLUMNS)
+            self._write([])
 
-    def _existing_fruits(self):
-        if not os.path.exists(self.path):
-            return set()
-        with open(self.path, newline="", encoding="utf-8") as f:
-            return {r["fruit_id"] for r in csv.DictReader(f) if r.get("kind") == "fruit"}
+    # 파일
+    def rows(self):
+        with open(self.path, newline="", encoding="utf-8-sig") as f:
+            return list(csv.DictReader(f))
 
-    def _save(self, row, vals):
-        row = {**row, **{k: vals[k] for k in vals if k in COLUMNS},
-               "time": datetime.datetime.now().isoformat(timespec="seconds")}
-        with open(self.path, "a", newline="", encoding="utf-8") as f:  # 한 줄마다 바로 저장(끊겨도 안 날아감)
-            csv.writer(f).writerow([row.get(c, "") for c in COLUMNS])
+    def _write(self, rows):
+        with open(self.path, "w", newline="", encoding="utf-8-sig") as f:  # 엑셀에서 한글이 안 깨지게 BOM
+            w = csv.DictWriter(f, COLUMNS, extrasaction="ignore")
+            w.writeheader()
+            w.writerows(rows)
 
-    def _measure_until_ok(self, label):
-        """잰 값을 보여 주고 Enter면 반환, r이면 다시 잼."""
+    def _append(self, row):
+        with open(self.path, "a", newline="", encoding="utf-8") as f:  # 한 줄마다 바로 저장
+            csv.DictWriter(f, COLUMNS, extrasaction="ignore").writerow(row)
+
+    def _rewrite(self, rows):
+        """지우기: 파일을 고치기 전에 .bak으로 백업."""
+        shutil.copyfile(self.path, self.path + ".bak")
+        self._write(rows)
+
+    # 상태
+    @staticmethod
+    def step_of(r):
+        """저장된 줄이 계획의 어느 단계(거리 cm, 반복)인지. 실제 거리를 적었으면 가장 가까운 계획 거리로."""
+        plans = sorted({d for d, _ in STEPS[r["환경"]]})
+        d = num(r["거리(cm)"])
+        return min(plans, key=lambda p: abs(p - d)), int(num(r["반복(암실)"]) or 1)
+
+    def done_steps(self, fid, env, rows=None):
+        rows = self.rows() if rows is None else rows
+        return {self.step_of(r) for r in rows
+                if r["구분"] == "과일" and r["과일번호"] == fid and r["환경"] == env}
+
+    def complete(self, fid, env, rows=None):
+        return set(STEPS[env]) <= self.done_steps(fid, env, rows)
+
+    def diameter_of(self, fid, rows=None):
+        rows = self.rows() if rows is None else rows
+        for r in reversed(rows):
+            if r["구분"] == "과일" and r["과일번호"] == fid and num(r["지름(mm)"]):
+                return num(r["지름(mm)"])
+        return None
+
+    def white(self, rows=None):
+        rows = self.rows() if rows is None else rows
+        ws = [r for r in rows if r["구분"] == "기준판" and r["측정일"] == self.session]
+        return ws[-1] if ws else None
+
+    def peers(self, env, dist, fid, rows):
+        """같은 환경·거리에서 앞서 잰 다른 귤들의 반사율(같은 측정일 기준판으로)."""
+        wh = self.white(rows)
+        if wh is None:
+            return []
+        return [reflectance(r, wh) for r in rows
+                if r["구분"] == "과일" and r["환경"] == env and r["과일번호"] != fid
+                and self.step_of(r)[0] == dist]
+
+    # 측정 한 번
+    def _measure(self, label, white=None, peers=()):
+        """잰 값을 보여 주고 Enter면 (값, 경고) 반환, r이면 다시, u면 None."""
         while True:
-            vals = measure(self.port, self.order)
-            low = low_channels(vals)
+            vals = measure(self.port, self.state)
+            warn = warnings(vals, white, peers)
             self.say(f"[{label}] 근적외선(켠−끈) {summary(vals)}")
-            if low:
-                self.say(f"  경고: 신호 0 이하 채널 {low}nm. 다시 재는 것을 권장합니다.")
-            a = self.ask("  Enter=저장, r=다시 재기: ").strip().lower()
+            for x in warn:
+                self.say(f"  ⚠ 경고: {x} → 다시 재는 것을 권장")
+            a = self.ask("  Enter=저장, r=다시 재기, u=되돌리기: ").strip().lower()
+            if a == "u":
+                return None
             if a != "r":
-                return vals
+                return vals, warn
 
-    def white(self):
-        self.ask("백색판을 놓고 Enter: ")
-        vals = self._measure_until_ok("백색판")
-        self._save({"kind": "white", "session": self.session, "mode": self.mode}, vals)
-        self.say("  백색판 저장")
+    def measure_white(self):
+        self.ask("기준판(백색판)을 놓고 Enter: ")
+        got = self._measure("기준판")
+        if got is None:
+            return
+        vals, warn = got
+        self._append({**vals, "구분": "기준판", "경고": "; ".join(warn), "측정일": self.session,
+                      "측정시각": datetime.datetime.now().strftime("%H:%M:%S")})
+        self.say("  기준판 저장")
 
-    def fruit(self, fruit_id):
-        if fruit_id in self.seen:
-            a = self.ask(f"과일 {fruit_id}은 이미 있습니다. 그래도 잴까요? (y/N): ").strip().lower()
-            if a != "y":
-                return
+    # 과일 하나
+    def ask_diameter(self, fid, old=None):
+        old = old or self.diameter_of(fid)
         while True:
-            d = self.ask("  지름(mm): ").strip()
-            try:
-                diameter = float(d)
-                break
-            except ValueError:
+            hint = f" (Enter = {old:g})" if old else ""
+            a = self.ask(f"  지름(mm){hint}, u=취소: ").strip().lower()
+            if a == "u":
+                return None
+            if not a and old:
+                return old
+            d = num(a)
+            if d is None:
                 self.say("  숫자로 입력하세요")
-        for rep, plan in enumerate(PLAN_DISTANCES, start=1):
-            while True:
-                a = self.ask(f"  반복 {rep}: {plan:g}mm에 두고 Enter (다르면 실제 거리 숫자): ").strip()
-                try:
-                    distance = float(a) if a else plan
-                    break
-                except ValueError:
-                    self.say("  숫자로 입력하세요")
-            vals = self._measure_until_ok(f"과일 {fruit_id} 반복 {rep}")
-            self._save({"kind": "fruit", "session": self.session, "mode": self.mode, "fruit_id": fruit_id,
-                        "rep": rep, "distance_mm": distance, "diameter_mm": diameter}, vals)
-        self.seen.add(fruit_id)
-        self.say(f"  과일 {fruit_id} 저장(3줄)")
+            elif not DIAMETER_RANGE[0] <= d <= DIAMETER_RANGE[1]:
+                if self.ask(f"  {d:g}mm가 맞나요? (y/N): ").strip().lower() == "y":
+                    return d
+            else:
+                return d
+
+    def fruit(self, fid, env):
+        old = self.diameter_of(fid)  # 다시 재느라 지워도 지름은 기본값으로 남김
+        if self.complete(fid, env):
+            a = self.ask(f"과일 {fid} {env}은 이미 다 쟀습니다. 다시 재면 이전 기록을 지웁니다(백업 남음). (y/N): ")
+            if a.strip().lower() != "y":
+                return
+            self._rewrite([r for r in self.rows()
+                           if not (r["구분"] == "과일" and r["과일번호"] == fid and r["환경"] == env)])
+        diameter = self.ask_diameter(fid, old)
+        if diameter is None:
+            return
+        keys = STEPS[env]
+        while True:
+            rows = self.rows()
+            done = self.done_steps(fid, env, rows)
+            todo = [i for i, k in enumerate(keys) if k not in done]
+            if not todo:
+                self.say(f"  과일 {fid} {env} 완료")
+                return
+            dist, rep = STEPS[env][todo[0]]
+            label = f"{dist}cm" if env == INDOOR else f"{dist}cm {rep}번째"
+            a = self.ask(f"  [{todo[0] + 1}/{len(keys)}] {label}에 두고 Enter "
+                         f"(거리가 다르면 cm 숫자, u=되돌리기): ").strip().lower()
+            if a == "u":
+                if not self.undo_last(fid, env):
+                    return  # 이 과일에 저장한 게 없으면 번호 입력으로
+                continue
+            real = dist
+            if a:
+                real = num(a)
+                if real is None or not DISTANCE_RANGE[0] <= real <= DISTANCE_RANGE[1]:
+                    self.say(f"  거리는 {DISTANCE_RANGE[0]}–{DISTANCE_RANGE[1]}cm 숫자로 입력하세요")
+                    continue
+            got = self._measure(f"과일 {fid} {env} {label}", self.white(rows), self.peers(env, dist, fid, rows))
+            if got is None:
+                continue
+            vals, warn = got
+            self._append({**vals, "구분": "과일", "과일번호": fid, "환경": env, "거리(cm)": f"{real:g}",
+                          "반복(암실)": rep, "지름(mm)": f"{diameter:g}", "경고": "; ".join(warn),
+                          "측정일": self.session, "측정시각": datetime.datetime.now().strftime("%H:%M:%S")})
+
+    def undo_last(self, fid=None, env=None):
+        """마지막에 저장한 과일 측정 1줄을 지운다(fid·env를 주면 그 과일 것만). 지운 줄 반환."""
+        rows = self.rows()
+        idx = [i for i, r in enumerate(rows) if r["구분"] == "과일"
+               and (fid is None or (r["과일번호"] == fid and r["환경"] == env))]
+        if not idx:
+            return None
+        r = rows.pop(idx[-1])
+        self._rewrite(rows)
+        self.say(f"  되돌림: 과일 {r['과일번호']} {r['환경']} {r['거리(cm)']}cm"
+                 + (f" {r['반복(암실)']}번째" if r["환경"] == DARK else "")
+                 + f" 지움(백업 {os.path.basename(self.path)}.bak)")
+        return r
+
+    # 목차
+    def progress(self, group, rows):
+        name, ids, env = group
+        return sum(self.complete(str(i), env, rows) for i in ids), len(ids)
+
+    def group_menu(self, group):
+        name, ids, env = group
+        while True:
+            rows = self.rows()
+            left = [str(i) for i in ids if not self.complete(str(i), env, rows)]
+            n, total = self.progress(group, rows)
+            nxt = left[0] if left else None
+            hint = f"Enter = {nxt}, " if nxt else ""
+            a = self.ask(f"\n[{name}] 완료 {n}/{total}. 과일 번호 ({hint}u=마지막 측정 되돌리기, b=목차): ").strip()
+            if a.lower() == "b":
+                return
+            if a.lower() == "u":
+                r = self.undo_last()
+                if r:
+                    self.fruit(r["과일번호"], r["환경"])  # 지운 단계부터 이어서
+                else:
+                    self.say("  되돌릴 측정이 없습니다")
+                continue
+            fid = a or nxt
+            if not fid:
+                self.say("  이 구역은 모두 완료했습니다")
+                continue
+            if not fid.isdigit():
+                self.say("  과일 번호는 숫자로 입력하세요")
+                continue
+            fid = str(int(fid))
+            if int(fid) not in ids:
+                if self.ask(f"  {fid}번은 [{name}] 구역 밖입니다. 그래도 잴까요? (y/N): ").strip().lower() != "y":
+                    continue
+            self.fruit(fid, env)
 
     def run(self):
-        self.say(f"세션 {self.session}, 방식 {self.mode}, 저장 {self.path}")
-        self.white()
+        self.say(f"측정일 {self.session}, 저장 {self.path}")
+        if self.white() is None:
+            self.measure_white()
         while True:
-            a = self.ask("\n과일 번호 (w=백색판 다시, q=끝): ").strip()
-            if a.lower() == "q":
+            rows = self.rows()
+            self.say("\n===== 목차 =====")
+            for i, g in enumerate(GROUPS, start=1):
+                n, total = self.progress(g, rows)
+                self.say(f"  {i}) {g[0]}  (완료 {n}/{total})")
+            a = self.ask("번호 선택 (w=기준판 다시, q=끝): ").strip().lower()
+            if a == "q":
                 break
-            if a.lower() == "w":
-                self.white()
-            elif a:
-                self.fruit(a)
+            if a == "w":
+                self.measure_white()
+            elif a.isdigit() and 1 <= int(a) <= len(GROUPS):
+                self.group_menu(GROUPS[int(a) - 1])
         self.say("끝")
 
+
+# ---------- 실행 ----------
 
 def app_dir():
     """exe로 실행하면 exe가 있는 폴더, 아니면 지금 폴더. 기본 저장 파일은 여기에 만든다."""
@@ -204,13 +431,17 @@ def open_board(device, baud):
     import time
     port = serial.Serial(device, baud, timeout=3)
     port.reset_input_buffer()
-    time.sleep(2)  # 포트를 열면 보드가 다시 켜짐. 헤더·READY가 나올 때까지 기다림
-    order = list(DEFAULT_ORDER)
+    time.sleep(2.5)  # 포트를 열면 보드가 다시 켜짐(펌웨어가 1초 기다린 뒤 헤더·READY를 보냄)
+    wl = list(CHANNELS)
     for raw in port.readlines():
-        cols = parse_header(raw.decode("utf-8", errors="replace"))
-        if cols:
-            order = cols
-    return port, order
+        line = raw.decode("utf-8", errors="replace")
+        got = parse_header(line)
+        if got:
+            wl = got
+        if "ERROR" in line:
+            port.close()
+            raise RuntimeError(line.strip().lstrip("# "))
+    return port, wl
 
 
 def main(argv=None, ask=input, say=print):
@@ -218,11 +449,9 @@ def main(argv=None, ask=input, say=print):
     p.add_argument("csv", nargs="?", help="저장할 CSV(없으면 물어봄)")
     p.add_argument("--port", help="예: COM3 (없으면 자동으로 찾음)")
     p.add_argument("--baud", type=int, default=115200)
-    p.add_argument("--session", help="같은 날·같은 설정 묶음(없으면 물어봄, 기본: 오늘 날짜)")
-    p.add_argument("--mode", default="noncontact", choices=["noncontact", "contact"])
+    p.add_argument("--session", help="측정일(없으면 물어봄, 기본: 오늘 날짜)")
     a = p.parse_args(argv)
     try:
-        import serial  # noqa: F401
         from serial.tools import list_ports
     except ImportError:
         say("pyserial이 없습니다: pip install pyserial")
@@ -234,16 +463,19 @@ def main(argv=None, ask=input, say=print):
         return 1
     path = a.csv or default_csv(ask, app_dir())
     today = datetime.date.today().isoformat()
-    session = a.session or ask(f"세션 이름 (Enter = {today}): ").strip() or today
+    session = a.session or ask(f"측정일 (Enter = {today}): ").strip() or today
     try:
-        port, order = open_board(device, a.baud)
+        port, wl = open_board(device, a.baud)
+    except RuntimeError as e:
+        say(f"보드 오류: {e}")
+        return 1
     except Exception as e:  # 포트가 이미 쓰이는 중 등
         say(f"{device}를 열 수 없습니다: {e}")
         say("아두이노 IDE의 시리얼 모니터가 켜져 있으면 닫고 다시 실행하세요.")
         return 1
     with port:
-        rec = Recorder(path, port, session, a.mode, ask=ask, say=say)
-        rec.order = order
+        rec = Recorder(path, port, session, ask=ask, say=say)
+        rec.state["wl"] = wl
         rec.run()
     return 0
 

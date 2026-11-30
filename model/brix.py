@@ -165,6 +165,15 @@ def linear_model(m, n_features):
     return intercept, coef
 
 
+def distance_groups(d):
+    """거리별 오차를 볼 묶음. 거리가 몇 가지뿐이면(5·7·9cm) 그대로, 아니면 3등분."""
+    d = pd.Series(d)
+    if d.round().nunique() <= 5:
+        return d.round().map(lambda v: f"{v:g}mm").to_numpy()
+    q = pd.qcut(d, 3, duplicates="drop")
+    return q.map(lambda iv: f"{iv.left:.0f}–{iv.right:.0f}mm").astype(str).to_numpy()
+
+
 def train(df, mode, k=5):
     """측정 1번 = 학습 1행. 반복을 평균하지 않는다.
 
@@ -173,6 +182,8 @@ def train(df, mode, k=5):
     오차는 「한 번 잰 값으로 맞힌 오차」다.
     """
     channels = NIR
+    if "light" in df:  # 측정 프로그램 파일: 학습은 실내등만(암실은 보정 확인용)
+        df = df[(df["kind"] == "white") | (df["light"] == INDOOR)]
     fruit = reflectance(df[df["mode"] == mode], channels)
     fruit = fruit[fruit["brix"].notna()]
     prob = problems(fruit, channels)
@@ -190,17 +201,16 @@ def train(df, mode, k=5):
     n_comp, curve = choose_components(X, y, ids, k)
     m = _fit(X, y, n_comp)
     intercept, coef = linear_model(m, X.shape[1])
-    reps = fruit["rep"].to_numpy()
+    dgroup = distance_groups(fruit["distance_mm"].to_numpy(float))
     ranges = {col: [float(fruit[col].min()), float(fruit[col].max())] for col in EXTRA}
     report = {
         "fruits": int(n_fruits),
         "rows": int(len(y)),
         "brix_range": [float(y.min()), float(y.max())],
         "cv": scores(y, pred),
-        "cv_by_rep": {
-            str(r): {**scores(y[reps == r], pred[reps == r]),
-                     "distance_mm": float(np.median(fruit["distance_mm"].to_numpy(float)[reps == r]))}
-            for r in sorted(np.unique(reps))
+        "cv_by_distance": {
+            g: scores(y[dgroup == g], pred[dgroup == g])
+            for g in sorted(np.unique(dgroup), key=lambda s: float(s.split("–")[0].rstrip("m")))
         },
         "cv_components": chosen,
         "components": n_comp,
@@ -247,7 +257,13 @@ def compare(df, channels=NIR):
     brix_r          과일 평균 흡광도와 Brix의 상관(과일 5개 이상일 때만)
     """
     out = {}
-    for mode, g in df.groupby("mode"):
+    keys = ["mode", "light"] if "light" in df else ["mode"]
+    for key, g in df.groupby(keys, dropna=False):
+        mode = "·".join(str(x) for x in key) if isinstance(key, tuple) and len(key) > 1 else (key[0] if isinstance(key, tuple) else key)
+        if "light" in df:  # 기준판 줄(환경 없음)은 모든 환경에 같이 씀
+            if pd.isna(key[1]):
+                continue
+            g = pd.concat([df[(df["kind"] == "white") & (df["mode"] == key[0])], g])
         fruit = reflectance(g, channels)
         prob = problems(fruit, channels)
         skipped = int((prob != "").sum())
@@ -287,9 +303,29 @@ def compare(df, channels=NIR):
 
 # ---------- 명령줄 ----------
 
+KO_COLUMNS = {"구분": "kind", "과일번호": "fruit_id", "환경": "light", "반복(암실)": "rep", "지름(mm)": "diameter_mm",
+              "측정일": "session", "경고": "warn", "측정시각": "time", "810원값": "raw810"}
+INDOOR = "실내등"
+
+
+def from_korean(df):
+    """측정 프로그램(collect.py)의 한글 열 파일을 모델 안에서 쓰는 이름으로 바꾼다."""
+    df = df.rename(columns=KO_COLUMNS)
+    df["kind"] = df["kind"].map({"과일": "fruit", "기준판": "white"}).fillna(df["kind"])
+    df["distance_mm"] = pd.to_numeric(df.pop("거리(cm)"), errors="coerce") * 10
+    df = df.rename(columns={f"OFF_{c}": f"off_{c}" for c in CHANNELS} | {f"ON_{c}": f"on_{c}" for c in CHANNELS})
+    if "mode" not in df:
+        df["mode"] = "noncontact"
+    return df
+
+
 def load(path, brix_path=None):
-    """측정 CSV를 읽는다. brix_path(「fruit_id,brix」 표)가 있으면 과일 번호로 Brix를 채운다."""
-    df = pd.read_csv(path, dtype={"fruit_id": str, "session": str})
+    """측정 CSV를 읽는다(영문 열 또는 측정 프로그램의 한글 열).
+    brix_path(「과일번호,당도」 또는 「fruit_id,brix」 표)가 있으면 과일 번호로 Brix를 채운다."""
+    df = pd.read_csv(path, encoding="utf-8-sig",
+                     dtype={"fruit_id": str, "과일번호": str, "session": str, "측정일": str})
+    if "구분" in df:
+        df = from_korean(df)
     for col in ["kind", "session", "mode", "fruit_id"]:
         if col not in df:
             raise ValueError(f"열이 없습니다: {col}")
@@ -302,7 +338,8 @@ def load(path, brix_path=None):
     df.loc[contact, "distance_mm"] = 0.0  # 접촉은 거리 0
     df["session"] = df["session"].astype(str)
     if brix_path:
-        b = pd.read_csv(brix_path, dtype={"fruit_id": str})
+        b = pd.read_csv(brix_path, encoding="utf-8-sig", dtype={"fruit_id": str, "과일번호": str})
+        b = b.rename(columns={"과일번호": "fruit_id", "당도": "brix", "Brix": "brix"})
         for col in ["fruit_id", "brix"]:
             if col not in b:
                 raise ValueError(f"Brix 표에 열이 없습니다: {col}")
@@ -327,8 +364,8 @@ def _print_train(model):
     cv = r["cv"]
     print(f"교차검증(과일 단위, 성분 수도 안쪽에서 고름), 한 번 잰 값 기준: 오차 RMSE {cv['rmse']:.2f} °Brix, "
           f"치우침 {cv['bias']:+.2f}, R² {cv['r2']:.2f}")
-    for rep, x in r["cv_by_rep"].items():
-        print(f"  반복 {rep}(거리 중앙값 {x['distance_mm']:.0f}mm): RMSE {x['rmse']:.2f}, 치우침 {x['bias']:+.2f}")
+    for g, x in r["cv_by_distance"].items():
+        print(f"  거리 {g}: RMSE {x['rmse']:.2f}, 치우침 {x['bias']:+.2f}")
     print(f"최종 모델 성분 수 {r['components']} (겹별 선택 {r['cv_components']})")
     rg = model["ranges"]
     print(f"학습 범위: 거리 {rg['distance_mm'][0]:g}–{rg['distance_mm'][1]:g}mm, "
