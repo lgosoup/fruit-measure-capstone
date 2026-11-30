@@ -77,7 +77,8 @@ python -X utf8 model/collect.py      # 또는 팀원용 fruit-collect.exe 더블
 - **되돌리기** `u`: 방금 저장한 측정 1줄을 지우고 그 단계로 돌아감(번호 입력에서 누르면 마지막 측정을 지우고 그 과일을 이어서). 이미 다 잰 과일을 다시 고르면 확인 후 그 과일·환경 기록을 지우고 새로(지름은 기본값으로 남음). 지울 때마다 `.bak` 백업.
 - 무엇을 쟀는지는 파일이 기준(다시 열어도 이어서, 되돌리기도 파일을 고침). 엑셀에서 한글이 안 깨지게 UTF-8 BOM.
 - 당도는 따로 `과일번호,당도` 표로 받아 `brix.py train 측정.csv --brix 당도.csv`로 합침. 학습은 실내등 줄만 쓰고 오차를 거리별(50·70·90mm)로 보여 줌.
-- **팀원 배포**: 공개 저장소 https://github.com/lgosoup/fruit-collect (팀원용 사용법, Releases에 `fruit-collect.exe`). 여기 `model/collect.py`를 고치면 그 저장소에 복사하고 exe를 다시 만들어(`pyinstaller --onefile --console --name fruit-collect collect.py`) 새 릴리스로 올림.
+- **웹 화면** (`model/collect_web.py`): 실행하면 브라우저가 열리고(노트북 안 127.0.0.1 웹서버), 측정·저장·되돌리기는 위 `collect.py` 코드를 그대로 씀. 구역 탭 + 번호 칸(안 잼·일부·완료, 암실 대상 표시) + 지금 단계를 크게(「23번 · 실내등 · 7cm」) + 근적외선 막대·빨간 경고 상자 + 저장/다시/버리기/되돌리기. 키보드 Space=측정, Enter=저장, R=다시, U=되돌리기, N=다음. 장치가 없거나 끊기면 화면에 「연결 안 됨」과 「연결」 버튼. ZIP 안에서 바로 실행(임시 폴더)하면 경고. `--demo`는 가짜 장치로 화면 연습. 테스트 `test/test_collect_web.py`(실제 웹서버 왕복 포함), 크롬에서 데모로 화면 확인함.
+- **팀원 배포**: 공개 저장소 https://github.com/lgosoup/fruit-collect 에 `collect.py`·`collect_web.py`·`fruit-collect.exe`(웹 화면)를 넣어 둠 → 팀원은 **Code → Download ZIP → 압축 풀기 → exe 더블클릭**. 저장 파일은 exe 옆 `측정.csv`(상대 경로). 여기서 고치면 두 파일을 복사하고 exe를 다시 만들어(`pyinstaller --onefile --console --name fruit-collect collect_web.py`, 같은 폴더에 collect.py) 저장소의 exe도 바꿈.
 - 하드웨어 없이 펌웨어와 같은 형식을 내는 가짜 보드로 테스트(`test/test_collect.py`). 실제 보드로는 아직 안 돌려 봄.
 
 #### 측정 데이터 형식 (측정 프로그램이 만드는 CSV)
