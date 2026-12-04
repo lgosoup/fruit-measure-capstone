@@ -255,4 +255,51 @@ vm = brix.train(km_data, "noncontact", val_ids={"F003", "F007", "F011"})[0]["rep
 check("검증 과일은 학습에서 빠짐", vm["fruits"] == km_r["fruits"] - 3 and vm["val"]["fruits"] == 3
       and "guess_mean_rmse" in vm["val"], f"학습 {vm['fruits']}, 검증 {vm['val']['fruits']}")
 
+# 19–22. 수확 판정(3범위). 가짜 데이터: 껍질 색(끈 값 585/610)이 당도에 따라 바뀌고, 조명은 기준판과 귤에 똑같이 비춘다
+gd, _ = sample_data.make(150, modes=("noncontact",), seed=3)
+gd = gd.copy()
+vis = [460, 560, 585, 610, 680]
+grng = np.random.default_rng(7)
+light = {c: 300.0 for c in vis}  # 조명 세기(기준판 끈 값)
+gd.loc[gd["kind"] == "white", [f"off_{c}" for c in vis]] = [light[c] for c in vis]
+gf = gd["kind"] == "fruit"
+color = {c: np.full(gf.sum(), 0.5) for c in vis}
+color[585] = 0.5 * np.exp(-0.25 * (gd.loc[gf, "brix"].to_numpy() - 12.4)) * np.exp(grng.normal(0, 0.03, gf.sum()))
+for c in vis:
+    gd.loc[gf, f"off_{c}"] = light[c] * color[c]
+for c in vis:
+    gd[f"on_{c}"] = gd[f"off_{c}"] + 1.0
+ids_g = sorted(gd.loc[gf, "fruit_id"].unique())
+
+# 19. 조명 색·밝기가 바뀌어도(귤·기준판 끈 값에 똑같이 곱함) 기준판 보정 색 지표는 그대로
+lit = gd.copy()
+for c, k in zip(vis, [0.4, 0.8, 0.9, 1.0, 1.3]):
+    lit[f"off_{c}"] = lit[f"off_{c}"] * k * 2.5
+    lit[f"on_{c}"] = lit[f"off_{c}"] + 1.0
+_, Xa, cv_a, _ = brix.grade_features(gd)
+_, Xb, _, _ = brix.grade_features(lit, cv_a)
+check("수확 판정: 조명이 바뀌어도 기준판 보정 색은 같음", np.allclose(Xa, Xb, atol=1e-9), f"최대 차이 {np.max(np.abs(Xa - Xb)):.1e}")
+
+# 20. 범위 확률: 0 이상, 합 1
+gm = brix.train_grade(gd, val_ids=set(ids_g[:30]))
+_, Xg, _, _ = brix.grade_features(gd, gm["curves"])
+Pg = brix._grade_proba(gm["forests"], Xg)
+check("수확 판정: 범위 확률 0 이상·합 1", (Pg >= -1e-12).all() and np.allclose(Pg.sum(1), 1))
+
+# 21. 검증 과일은 학습에서 빠지고, 색에 당도 정보가 있으면 찍기보다 잘 가른다
+gr = gm["report"]
+check("수확 판정: 검증 과일 분리", gr["fruits"] == 120 and gr["val_fruits"] == 30, f"학습 {gr['fruits']}, 검증 {gr['val_fruits']}")
+check("수확 판정: 찍기보다 잘 가름", gr["val_one"]["accuracy"] > gr["val_one"]["guess"] + 0.15,
+      f"맞힘 {gr['val_one']['accuracy']:.0%}, 찍기 {gr['val_one']['guess']:.0%}")
+
+# 22. 예측: 끈 값 0(암실)인 측정은 판정하지 않고 이유를 적는다. 과일별로 여러 번 잰 확률을 평균한다
+dk = gd.copy()
+first = dk.index[gf][0]
+dk.loc[first, [f"off_{c}" for c in vis]] = 0.0
+rows, per = brix.predict_grade(gm, dk)
+check("수확 판정: 암실(끈 값 0)은 판정 안 함", rows.loc[first, "grade"] == "" and "주변 조명" in rows.loc[first, "problem"]
+      and ((rows["problem"] == "") == (rows["grade"] != "")).all()
+      and not rows.drop(index=first)["problem"].str.contains("주변 조명").any(), rows.loc[first, "problem"])
+check("수확 판정: 과일별 평균", per["measurements"].sum() == (rows["grade"] != "").sum() and set(per["grade"]) <= set(brix.GRADE_NAMES))
+
 print(f"\n모두 통과 ({passed}개)")
