@@ -41,8 +41,11 @@ def reflectance(df, channels=CHANNELS):
     if fruit.empty:
         raise ValueError("kind=fruit 행이 없습니다")
 
+    used = set(zip(fruit["session"], fruit["mode"]))  # 과일이 쓰지 않는 기준판(이전 장치 기록 등)은 보지 않는다
     white_net = {}
     for key, g in white.groupby(["session", "mode"]):
+        if key not in used:
+            continue
         net = (g[on].to_numpy(float) - g[off].to_numpy(float)).mean(axis=0)
         if np.any(net <= 0):
             raise ValueError(f"기준판 신호가 0 이하인 채널이 있습니다: 세션 {key}")
@@ -175,7 +178,24 @@ def distance_groups(d):
     return q.map(lambda iv: f"{iv.left:.0f}–{iv.right:.0f}mm").astype(str).to_numpy()
 
 
-def train(df, mode, k=5):
+def split_fruits(df, every=5):
+    """검증 과일 번호(집합). 암실 측정한 과일과 안 한 과일로 두 줄을 세워, 각 줄을 실측 당도순(같으면 번호순)으로
+    정렬한 뒤 every개마다 1개(3번째)를 검증으로 뺀다. 구입처 같은 라벨은 쓰지 않는다.
+    번호 순서로 나누면 낮은 당도 귤이 끝번호(검증)에 몰려 학습에 거의 없었다."""
+    fr = df[(df["kind"] == "fruit") & df["brix"].notna()].copy()
+    fr["fruit_id"] = fr["fruit_id"].astype(str).str.strip()
+    dark = set(fr.loc[fr["light"] != INDOOR, "fruit_id"]) if "light" in fr else set()
+    t = fr.groupby("fruit_id")["brix"].first().reset_index()
+    t["dark"] = t["fruit_id"].isin(dark)
+    t["num"] = pd.to_numeric(t["fruit_id"], errors="coerce")
+    val = set()
+    for _, g in t.groupby("dark"):
+        g = g.sort_values(["brix", "num", "fruit_id"]).reset_index(drop=True)
+        val |= set(g.loc[g.index % every == min(2, every - 1), "fruit_id"])
+    return val
+
+
+def train(df, mode, k=5, val_ids=None):
     """측정 1번 = 학습 1행. 반복을 평균하지 않는다.
 
     실제 사용은 한 번만, 12cm 안의 아무 거리에서 잰다. 반복(예: 5·8·11cm)을 평균하면 과일마다 평균 거리가
@@ -191,6 +211,10 @@ def train(df, mode, k=5):
     skipped = [{"fruit_id": str(f), "rep": int(r) if pd.notna(r) else None, "problem": p}
                for f, r, p in zip(fruit["fruit_id"], fruit["rep"], prob) if p]
     fruit = fruit[prob == ""]
+    held = None
+    if val_ids is not None:  # 검증 과일은 학습·성분 수 고르기에 전혀 넣지 않는다
+        is_val = fruit["fruit_id"].astype(str).str.strip().isin(val_ids)
+        held, fruit = fruit[is_val], fruit[~is_val]
     X = features(fruit, channels)
     y = fruit["brix"].to_numpy(float)
     ids = fruit["fruit_id"].astype(str).to_numpy()
@@ -218,6 +242,18 @@ def train(df, mode, k=5):
         "rmse_by_components": curve,
         "skipped": skipped,
     }
+    if held is not None and len(held):
+        yv = held["brix"].to_numpy(float)
+        pv = m.predict(features(held, channels)).ravel()
+        dv = distance_groups(held["distance_mm"].to_numpy(float))
+        report["val"] = {
+            "fruits": int(held["fruit_id"].nunique()),
+            "rows": int(len(yv)),
+            **scores(yv, pv),
+            "guess_mean_rmse": float(np.sqrt(np.mean((yv - y.mean()) ** 2))),  # 학습 평균으로 전부 찍었을 때
+            "by_distance": {g: scores(yv[dv == g], pv[dv == g]) for g in sorted(np.unique(dv))},
+            "fruit_ids": sorted(held["fruit_id"].astype(str).unique(), key=lambda s: (len(s), s)),
+        }
     model = {
         "mode": mode,
         "channels": channels,
@@ -389,6 +425,12 @@ def _print_train(model):
         print(f"뺀 측정 {len(r['skipped'])}번:")
         for x in r["skipped"]:
             print(f"  과일 {x['fruit_id']} 반복 {x['rep']}: {x['problem']}")
+    if "val" in r:
+        v = r["val"]
+        print(f"검증(학습에 안 넣은 과일 {v['fruits']}개, 측정 {v['rows']}번): RMSE {v['rmse']:.2f} °Brix, "
+              f"치우침 {v['bias']:+.2f}, R² {v['r2']:.2f} / 학습 평균으로 전부 찍으면 RMSE {v['guess_mean_rmse']:.2f}")
+        for g, x in v["by_distance"].items():
+            print(f"  거리 {g}: RMSE {x['rmse']:.2f}, 치우침 {x['bias']:+.2f}")
     if r["fruits"] < 30:
         print("주의: 과일이 30개 미만이라 이 오차는 믿기 어렵습니다. 신호 비교(compare)를 보세요.")
 
@@ -418,6 +460,8 @@ def main(argv=None):
     t.add_argument("--brix", help="Brix 표(fruit_id,brix). 측정 CSV에 Brix가 없을 때")
     t.add_argument("--mode", default="noncontact")
     t.add_argument("--out", default="model.json")
+    t.add_argument("--split", action="store_true",
+                   help="암실 여부로 두 줄, 실측 당도순 5개마다 1개를 검증으로 빼고 학습(검증 오차를 따로 보고)")
     pr = sub.add_parser("predict")
     pr.add_argument("model")
     pr.add_argument("csv")
@@ -427,7 +471,8 @@ def main(argv=None):
     a = p.parse_args(argv)
 
     if a.cmd == "train":
-        model, _, _, _ = train(load(a.csv, a.brix), a.mode)
+        data = load(a.csv, a.brix)
+        model, _, _, _ = train(data, a.mode, val_ids=split_fruits(data) if a.split else None)
         with open(a.out, "w", encoding="utf-8") as f:
             json.dump(model, f, ensure_ascii=False, indent=1)
         _print_train(model)

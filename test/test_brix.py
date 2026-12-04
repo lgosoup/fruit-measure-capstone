@@ -219,11 +219,40 @@ with tempfile.TemporaryDirectory() as d:
     kp, bp = os.path.join(d, "k.csv"), os.path.join(d, "b.csv")
     ko_csv.drop(columns=["brix", "mode"]).to_csv(kp, index=False, encoding="utf-8-sig")
     ko[ko["kind"] == "fruit"].groupby("fruit_id")["brix"].first().rename_axis("과일번호").rename("당도").to_csv(bp, encoding="utf-8-sig")
-    km = brix.train(brix.load(kp, bp), "noncontact")[0]
+    km_data = brix.load(kp, bp)
+    km = brix.train(km_data, "noncontact")[0]
 km_r = km["report"]
 check("한글 파일: 실내등만 학습(암실 줄 제외)", km_r["rows"] == 180 and km_r["skipped"] == [], f"측정 {km_r['rows']}번")
 check("한글 파일: 거리별 오차 50·70·90mm", list(km_r["cv_by_distance"]) == ["50mm", "70mm", "90mm"],
       str(list(km_r["cv_by_distance"])))
 check("한글 파일: 당도 추정", km_r["cv"]["r2"] > 0.5, f"R² {km_r['cv']['r2']:.2f}")
+
+# 17. 과일이 쓰지 않는 옛 기준판(이전 장치 기록)에 신호 0 이하 채널이 있어도 멈추지 않는다
+#     (실제 측정_기준판.csv의 1–50번: 고치기 전에는 기준판 44번 때문에 학습이 멈춤)
+old = df[(df["kind"] == "white") & (df["mode"] == "contact")].head(1).copy()
+old["session"] = "옛장치"
+old[[f"on_{c}" for c in brix.CHANNELS]] = 0.0
+try:
+    got = brix.reflectance(pd.concat([df[df["mode"] == "contact"], old], ignore_index=True))
+    check("쓰지 않는 옛 기준판은 무시", len(got) == (df[df["mode"] == "contact"]["kind"] == "fruit").sum())
+except ValueError as e:
+    check("쓰지 않는 옛 기준판은 무시", False, str(e))
+
+# 18. 학습/검증 나누기: 낮은 당도가 끝번호에 몰려도(실제: 나들가게 285–300) 당도순으로 고르게,
+#     암실 과일도 따로 줄 세워 5개마다 1개. 검증 과일은 학습에 들어가지 않는다
+sp = pd.DataFrame({"kind": "fruit", "fruit_id": [str(i) for i in range(1, 101)],
+                   "brix": [12.0 + (i % 7) * 0.3 if i <= 80 else 9.5 + i * 0.01 for i in range(1, 101)],
+                   "light": "실내등"})
+dk = sp[sp["fruit_id"].astype(int).between(41, 50)].assign(light="암실")
+sp = pd.concat([sp, dk], ignore_index=True)
+val = brix.split_fruits(sp)
+low = {str(i) for i in range(81, 101)}
+dark_ids = {str(i) for i in range(41, 51)}
+check("나누기: 5개마다 1개", len(val) == 20, str(len(val)))
+check("나누기: 낮은 당도도 학습에 남음", len(low - val) == 16, f"학습 {len(low - val)}개")
+check("나누기: 암실 과일도 고르게", len(val & dark_ids) == 2, f"검증 {len(val & dark_ids)}개")
+vm = brix.train(km_data, "noncontact", val_ids={"F003", "F007", "F011"})[0]["report"]
+check("검증 과일은 학습에서 빠짐", vm["fruits"] == km_r["fruits"] - 3 and vm["val"]["fruits"] == 3
+      and "guess_mean_rmse" in vm["val"], f"학습 {vm['fruits']}, 검증 {vm['val']['fruits']}")
 
 print(f"\n모두 통과 ({passed}개)")
