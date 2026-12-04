@@ -352,10 +352,12 @@ def load(path, brix_path=None):
     df["session"] = df["session"].astype(str)
     if brix_path:
         b = pd.read_csv(brix_path, encoding="utf-8-sig", dtype={"fruit_id": str, "과일번호": str})
-        b = b.rename(columns={"과일번호": "fruit_id", "당도": "brix", "Brix": "brix"})
+        b = b.rename(columns={"과일번호": "fruit_id", "당도": "brix", "당도_디지털": "brix", "Brix": "brix"})
         for col in ["fruit_id", "brix"]:
             if col not in b:
                 raise ValueError(f"Brix 표에 열이 없습니다: {col}")
+        # 실측 당도만 쓴다. 구입처·단거/안단거 같은 라벨은 현장에서 미리 알 수 없으므로 읽지 않는다.
+        b = b[["fruit_id", "brix"]]
         b["fruit_id"] = b["fruit_id"].str.strip()
         dup = b.loc[b["fruit_id"].duplicated(), "fruit_id"].tolist()
         if dup:
