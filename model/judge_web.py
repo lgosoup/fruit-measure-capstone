@@ -296,6 +296,8 @@ header .logo{width:34px;height:34px}header b{font-size:21px;letter-spacing:-.3px
 .pill.ok::before{content:"● ";color:#9be89b}.pill.bad::before{content:"● ";color:#ffb3a8}
 .sp{flex:1}button{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:9px;padding:8px 16px;cursor:pointer}
 header button{background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.45);color:#fff}header button:hover{background:rgba(255,255,255,.22)}
+header button.mini{font-size:12.5px;padding:4px 10px;opacity:.75}header button.mini:hover{opacity:1}
+.nowhite{margin-bottom:12px;padding:8px 12px;border-radius:9px;background:var(--warnbg);color:var(--warn);font-size:14px}
 button.pri{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:700}button.pri:hover{background:var(--accd)}button:disabled{opacity:.45;cursor:default}
 kbd{font:12px ui-monospace,monospace;border:1px solid rgba(255,255,255,.6);border-radius:4px;padding:0 5px;margin-left:8px}
 main{max-width:1320px;margin:0 auto;padding:18px 22px;display:grid;grid-template-columns:minmax(0,1.25fr) minmax(330px,.9fr);gap:18px}
@@ -332,7 +334,7 @@ input:focus{outline:none;border-color:var(--acc)}input.s{font-size:18px;width:84
 table{width:100%;border-collapse:collapse;font-size:14px}td,th{padding:6px;border-bottom:1px solid var(--line);text-align:left}th{color:var(--sub);font-weight:600}
 .dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px}
 /* 설명 */
-.how ol{margin:0;padding-left:0;list-style:none;counter-reset:h}.how li{counter-increment:h;position:relative;padding-left:34px;margin:0 0 12px}
+.hw{margin-bottom:14px}.hw b{display:block;margin-bottom:6px}.how ol{margin:0;padding-left:0;list-style:none;counter-reset:h}.how li{counter-increment:h;position:relative;padding-left:34px;margin:0 0 12px}
 .how li::before{content:counter(h);position:absolute;left:0;top:1px;width:24px;height:24px;border-radius:50%;background:var(--leaf);color:#fff;font-weight:800;font-size:13px;display:grid;place-items:center}
 .how b{display:block}.spec{display:block;height:16px;border-radius:5px;margin:6px 0 2px;
 background:linear-gradient(90deg,#7b3fbf 0%,#3a5bd9 12%,#1fa5b8 24%,#3db34a 36%,#e9d43a 48%,#f08a24 60%,#d93b2b 72%,#7a1f1f 84%,#3a2a2a 100%)}
@@ -349,7 +351,7 @@ background:linear-gradient(90deg,#7b3fbf 0%,#3a5bd9 12%,#1fa5b8 24%,#3db34a 36%,
 <div><b>귤 수확 판정</b> <span class="tag">근적외선 + 스마트폰 · 비파괴</span></div>
 <span id="h-dev" class="pill"></span><span id="h-white" class="pill"></span>
 <span class="sp"></span><span id="h-file" class="small" style="opacity:.8"></span>
-<button id="b-connect">연결</button><button id="b-white">기준판 찍기</button><button id="b-quit">끝내기</button></header>
+<button id="b-connect">연결</button><button id="b-quit">끝내기</button><button id="b-white" class="mini" title="흰 기준판을 센서에서 7cm에 놓고 누르세요(현장에서 처음 한 번)">기준판</button></header>
 <main>
 <div class="col">
   <div id="tmp" class="err" style="display:none">⚠ 압축 파일 안에서 바로 실행한 것 같습니다. 기록이 사라질 수 있으니 ZIP을 압축 풀기한 폴더에서 다시 실행하세요.</div>
@@ -361,19 +363,53 @@ background:linear-gradient(90deg,#7b3fbf 0%,#3a5bd9 12%,#1fa5b8 24%,#3db34a 36%,
 </div>
 <div class="col">
   <div class="card how"><h3>어떻게 판정하나요?</h3>
-    <ol>
-      <li><b>폰 카메라로 크기</b><span class="muted small">폰 앱은 카메라만으로 귤까지 거리와 지름을 잽니다. 판정에는 지름을 씁니다.</span></li>
-      <li><b>근적외선 빛을 켜고 끄며 두 번 측정</b><span class="muted small">켠 값 − 끈 값 = 장치 빛이 귤에 반사된 것만 남깁니다(주변 빛 제거).</span>
-        <span class="spec"></span><span class="wl"><span>410nm</span><span>보이는 빛</span><span>730</span><span>940nm 근적외선</span></span></li>
-      <li><b>흰 기준판으로 나누기</b><span class="muted small">같은 장소에서 찍은 흰 판으로 나눠 조명·장치 차이를 지웁니다.</span></li>
-      <li><b>파장마다 의미가 있는 신호</b>
-        <div class="chips"><span class="chip"><i>900·810</i>당(C–H)</span><span class="chip"><i>940</i>수분(O–H)</span><span class="chip"><i>730</i>엽록소 경계</span>
-        <span class="chip"><i>680</i>초록 껍질</span><span class="chip"><i>460</i>주황 색소</span><span class="chip"><i>지름</i>크기</span></div></li>
-      <li><b>학습한 모델이 세 단계 확률을 계산</b><span class="muted small">감귤 300개의 실측 당도로 학습했습니다.</span></li>
-    </ol>
+    <div class="hw"><b>① 빛을 켜고 끄며 두 번 잰다</b>
+    <svg viewBox="0 0 400 118" width="100%">
+      <g font-size="13" text-anchor="middle" fill="#1f2a1f">
+      <rect x="30" y="18" width="56" height="34" fill="#c9c4b8"/><rect x="30" y="52" width="56" height="44" fill="#e8762b"/>
+      <text x="58" y="112">LED 켬</text><text x="58" y="40" font-size="11" fill="#5f6b5f">주변 빛</text><text x="58" y="79" font-size="11" fill="#fff">장치 빛</text>
+      <text x="122" y="64" font-size="26" fill="#5f6b5f">−</text>
+      <rect x="158" y="62" width="56" height="34" fill="#c9c4b8"/><text x="186" y="112">LED 끔</text><text x="186" y="84" font-size="11" fill="#5f6b5f">주변 빛</text>
+      <text x="250" y="64" font-size="26" fill="#5f6b5f">=</text>
+      <rect x="286" y="52" width="56" height="44" fill="#e8762b"/><text x="314" y="112" font-weight="700">귤 반사만</text><text x="314" y="79" font-size="11" fill="#fff">장치 빛</text>
+      <circle cx="58" cy="8" r="5" fill="#ffb347"/><circle cx="186" cy="8" r="5" fill="none" stroke="#9a9a9a"/></g>
+    </svg></div>
+    <div class="hw"><b>② 파장마다 보는 것이 다르다</b>
+    <svg viewBox="0 0 400 150" width="100%">
+      <defs><linearGradient id="sp" x1="0" x2="1"><stop offset="0" stop-color="#6a3fc0"/><stop offset=".1" stop-color="#3a5bd9"/><stop offset=".2" stop-color="#1fa5b8"/>
+        <stop offset=".3" stop-color="#3db34a"/><stop offset=".38" stop-color="#e9d43a"/><stop offset=".45" stop-color="#f08a24"/><stop offset=".5" stop-color="#d93b2b"/>
+        <stop offset=".55" stop-color="#7a1f1f"/><stop offset="1" stop-color="#2a2222"/></linearGradient></defs>
+      <g font-size="11" fill="#5f6b5f" text-anchor="middle">
+      <path d="M20 22v-6h180v6" fill="none" stroke="#5f6b5f"/><text x="110" y="11">실내 빛 · 껍질 색</text>
+      <path d="M218 22v-6h126v6" fill="none" stroke="#e8762b"/><text x="281" y="11" fill="#c85f17" font-weight="700">장치 LED · 근적외선</text>
+      <rect x="20" y="26" width="360" height="18" rx="4" fill="url(#sp)"/>
+      <text x="20" y="58">400</text><text x="200" y="58">700nm</text><text x="380" y="58">1000</text></g>
+      <g font-size="12" text-anchor="middle" font-weight="700">
+      <g fill="#e39b12"><circle cx="56" cy="35" r="9" fill="#fff" stroke="#e39b12" stroke-width="2"/><text x="56" y="39">1</text></g>
+      <g fill="#4f9a3a"><circle cx="188" cy="35" r="9" fill="#fff" stroke="#4f9a3a" stroke-width="2"/><text x="188" y="39">2</text></g>
+      <g fill="#2f7d32"><circle cx="218" cy="35" r="9" fill="#fff" stroke="#2f7d32" stroke-width="2"/><text x="218" y="39">3</text></g>
+      <g fill="#c85f17"><circle cx="320" cy="35" r="9" fill="#fff" stroke="#c85f17" stroke-width="2"/><text x="320" y="39">4</text></g>
+      <g fill="#2b6cb0"><circle cx="344" cy="35" r="9" fill="#fff" stroke="#2b6cb0" stroke-width="2"/><text x="344" y="39">5</text></g></g>
+      <g font-size="12.5" fill="#1f2a1f">
+      <text x="20" y="84"><tspan font-weight="700" fill="#e39b12">1</tspan> 460nm 주황 색소</text>
+      <text x="20" y="106"><tspan font-weight="700" fill="#4f9a3a">2</tspan> 680nm 초록 엽록소</text>
+      <text x="20" y="128"><tspan font-weight="700" fill="#2f7d32">3</tspan> 730nm 엽록소 경계</text>
+      <text x="210" y="84"><tspan font-weight="700" fill="#c85f17">4</tspan> 900nm 당 (C–H)</text>
+      <text x="210" y="106"><tspan font-weight="700" fill="#2b6cb0">5</tspan> 940nm 수분 (O–H)</text>
+      <text x="210" y="128"><tspan font-weight="700" fill="#5f6b5f">+</tspan> 폰으로 잰 지름</text></g>
+    </svg></div>
   </div>
-  <div class="card"><h3>믿을 만한 정도</h3>
-    <div class="trust"><div class="num">약 2%</div><div class="small">덜 익은 귤을 「완숙」으로, 완숙 귤을 「덜 익음」으로 <b>반대로</b> 판정하는 경우.<br>틀릴 때는 대부분 바로 옆 단계(수확기)로 갑니다.</div></div>
+  <div class="card"><h3>정확도</h3>
+    <svg viewBox="0 0 400 128" width="100%">
+      <g font-size="14" font-weight="700" text-anchor="middle">
+      <rect x="10" y="70" width="120" height="40" rx="8" fill="#e9f4e3" stroke="#4f9a3a" stroke-width="2"/><text x="70" y="95" fill="#4f9a3a">덜 익음</text>
+      <rect x="140" y="70" width="120" height="40" rx="8" fill="#fdf3dc"/><text x="200" y="95" fill="#e39b12">수확기</text>
+      <rect x="270" y="70" width="120" height="40" rx="8" fill="#fce8de" stroke="#d9531e" stroke-width="2"/><text x="330" y="95" fill="#d9531e">완숙</text></g>
+      <path d="M70 66 C120 8 280 8 330 66" fill="none" stroke="#c62828" stroke-width="2.5" stroke-dasharray="6 4"/>
+      <rect x="140" y="12" width="120" height="34" rx="17" fill="#fff" stroke="#c62828" stroke-width="2"/>
+      <text x="200" y="35" text-anchor="middle" font-size="17" font-weight="900" fill="#c62828">오차 약 2%</text>
+    </svg>
+    <div class="small muted" style="text-align:center">덜 익음과 완숙을 서로 바꿔 판정하는 경우 · 목표는 이 둘을 가려내기</div>
   </div>
 </div>
 </main>
@@ -418,15 +454,12 @@ function render(){
   $('h-file').textContent='기록: '+S.path+(S.demo?' · 데모(판정 의미 없음)':''); $('tmp').style.display=S.temp?'block':'none';
   $('b-connect').style.display=S.connected?'none':''; $('b-white').disabled=busy||!S.connected;
   // 단계 표시
-  const cls=!S.white?['on','','']:['done','on',S.last?'done':''];
-  const steps=[['기준판 찍기','흰 판을 7cm에, 현장에서 한 번'],['지름 입력','폰 앱에 나온 지름'],['판정','선에 귤 표면을 맞추고 Enter']];
-  $('steps').innerHTML=steps.map((s,i)=>`<div class="st ${cls[i]}"><div class="n"><i>${i+1}</i></div><div><b>${s[0]}</b><span>${s[1]}</span></div></div>`).join('');
+  const steps=[['폰으로 지름 재기','앱에 나온 지름(mm)'],['귤 표면을 선에','센서 쪽 표면이 선에 딱 닿게'],['지름 입력 → Enter','장치가 한 번 재고 판정']];
+  $('steps').innerHTML=steps.map((s,i)=>`<div class="st on"><div class="n"><i>${i+1}</i></div><div><b>${s[0]}</b><span>${s[1]}</span></div></div>`).join('');
   // 입력
   const keep=document.activeElement&&document.activeElement.id; const cur=$('i-dia'); if(cur) dia=cur.value;
   let h;
-  if(!S.white) h=`<div class="empty">${citrus('',56)}<div><div style="font-size:22px;font-weight:800;color:var(--ink)">현장에 왔으면 먼저 「기준판 찍기」</div>
-    <div>흰 기준판을 센서에서 ${S.white_cm}cm에 놓고 위의 버튼을 누르세요. 실내라 조명이 안 바뀌면 오늘 한 번이면 됩니다.</div></div></div>`;
-  else h=`<div class="row"><div><label>지름(mm) · 폰 앱에 나온 값</label><input id="i-dia" inputmode="decimal" placeholder="예: 62" value="${dia}"></div>
+  h=(S.white?'':`<div class="nowhite">오늘 기준판이 없습니다 · 흰 판을 센서에서 ${S.white_cm}cm에 놓고 오른쪽 위 「기준판」을 한 번 누르세요</div>`)+`<div class="row"><div><label>지름(mm) · 폰 앱에 나온 값</label><input id="i-dia" inputmode="decimal" placeholder="예: 62" value="${dia}"></div>
     <button class="pri big" id="b-measure" ${busy||!S.connected?'disabled':''}>${busy?'측정 중…':'판정'}<kbd>Enter</kbd></button></div>
     <div class="dist">${distSvg(S.distance_cm)}<div><label>센서 고정 거리(cm)</label><input class="s" id="i-dist" inputmode="decimal" value="${S.distance_cm}">
     <div class="small muted" style="margin-top:4px">귤 <b>표면</b>이 이 거리의 선에 닿게 놓습니다</div></div></div>
