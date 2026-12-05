@@ -208,7 +208,7 @@ test("충분히 따라가던 과일을 놓치면 「놓쳤습니다」", () => {
   assert.match(app.el("ar-guide").textContent, /놓쳤습니다/);
 });
 
-// ---------- 16단계: 12cm 안내 ----------
+// ---------- 16단계: 촬영 거리(5–9cm) 안내 ----------
 // 크기를 잴 때까지 다가간 뒤, 표면까지 surfaceM(m) 떨어진 장면
 function measuredApp() {
   const app = loadApp();
@@ -235,12 +235,12 @@ test("크기를 잰 뒤 25cm에서는 거리가 보이고 「더 가까이」 �
   assert.strictEqual(app.el("ar-distance").classList.contains("ar-distance-inside"), false);
 });
 
-test("12cm 안(10cm)에 들어오면 완료 안내와 초록 표시", () => {
+test("촬영 거리(7cm)에 들어오면 완료 안내와 초록 표시", () => {
   const app = measuredApp();
-  approach(app, 0.2, 0.1);
+  approach(app, 0.2, 0.07);
   const d = app.run("liveDistance.distanceMm");
-  assert.ok(Math.abs(d - 100) / 100 < 0.03, `거리 ${d.toFixed(1)}mm`);
-  assert.match(app.el("ar-guide").textContent, /12cm 안에 들어왔습니다/);
+  assert.ok(Math.abs(d - 70) / 70 < 0.03, `거리 ${d.toFixed(1)}mm`);
+  assert.match(app.el("ar-guide").textContent, /촬영 거리\(5–9cm\) 안에 들어왔습니다/);
   assert.strictEqual(app.el("ar-distance").classList.contains("ar-distance-inside"), true);
 });
 
@@ -250,16 +250,16 @@ test("너무 가까워 과일이 화면에 다 안 들어오면 「조금 멀리
   assert.match(app.el("ar-guide").textContent, /조금 멀리/);
   assert.ok(app.run("arResult !== null && target !== null"));
   assert.strictEqual(app.el("ar-distance").hidden, true);
-  approach(app, 0.03, 0.1); // 다시 떨어지면 거리가 돌아옴
-  assert.match(app.el("ar-guide").textContent, /12cm 안/);
+  approach(app, 0.03, 0.07); // 다시 떨어지면 거리가 돌아옴
+  assert.match(app.el("ar-guide").textContent, /5–9cm\) 안/);
 });
 
 test("크기를 잰 뒤 AR이 폰 위치를 놓쳐도 거리는 계속 나옴", () => {
   const app = measuredApp();
-  approach(app, 0.2, 0.11, true);
+  approach(app, 0.2, 0.08, true);
   const d = app.run("liveDistance.distanceMm");
-  assert.ok(Math.abs(d - 110) / 110 < 0.03, `거리 ${d.toFixed(1)}mm`);
-  assert.match(app.el("ar-guide").textContent, /12cm 안/);
+  assert.ok(Math.abs(d - 80) / 80 < 0.03, `거리 ${d.toFixed(1)}mm`);
+  assert.match(app.el("ar-guide").textContent, /5–9cm\) 안/);
 });
 
 test("크기를 잰 뒤 과일을 놓쳐도 잰 크기는 남고 과일만 다시 찾음", () => {
@@ -281,64 +281,64 @@ test("크기를 잰 뒤 과일을 놓쳐도 잰 크기는 남고 과일만 다�
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 const photoOpen = (app) => app.el("screen-photo").hidden === false && app.el("ar-ui").hidden === true;
 
-test("12cm 안에서 잠시 멈추면 자동으로 찍히고, 사진에서 그 순간의 거리가 나와 저장됨", async () => {
+test("5–9cm 안(7cm)에서 잠시 멈추면 자동으로 찍히고, 사진에서 그 순간의 거리가 나와 저장됨", async () => {
   const app = measuredApp();
   app.el("screen-photo").hidden = true; // index.html에서 처음에 숨겨 둔 사진 화면
-  approach(app, 0.2, 0.1);
-  feed(app, sceneAt(0.1), 30); // 멈춤
+  approach(app, 0.2, 0.07);
+  feed(app, sceneAt(0.07), 30); // 멈춤
   await tick();
   assert.ok(photoOpen(app), "자동 촬영되지 않음");
   const d = app.run("photoResult && photoResult.distanceMm");
-  assert.ok(d && Math.abs(d - 100) / 100 < 0.03, `사진 거리 ${d}mm`);
+  assert.ok(d && Math.abs(d - 70) / 70 < 0.03, `사진 거리 ${d}mm`);
   app.el("btn-save").click();
   const records = JSON.parse(app.context.localStorage.getItem("fruit-measure-records"));
-  assert.ok(records.length === 1 && Math.abs(records[0].distanceMm - 100) < 3, JSON.stringify(records));
+  assert.ok(records.length === 1 && Math.abs(records[0].distanceMm - 70) < 3, JSON.stringify(records));
 });
 
-test("12cm 안이라도 흔들리면 찍지 않고 「잠시 멈춰」, 거리 옆에 「흔들림」", async () => {
+test("5–9cm 안이라도 흔들리면 찍지 않고 「잠시 멈춰」, 거리 옆에 「흔들림」", async () => {
   const app = measuredApp();
   app.el("screen-photo").hidden = true;
-  approach(app, 0.2, 0.11);
-  for (let i = 0; i < 8; i++) feed(app, sceneAt(i % 2 ? 0.11 : 0.1), 3); // 1cm씩 왔다 갔다
+  approach(app, 0.2, 0.08);
+  for (let i = 0; i < 8; i++) feed(app, sceneAt(i % 2 ? 0.08 : 0.07), 3); // 1cm씩 왔다 갔다
   await tick();
   assert.ok(!photoOpen(app), "흔들리는데 찍힘");
   assert.match(app.el("ar-guide").textContent, /잠시 멈춰/);
   assert.match(app.el("ar-distance").textContent, /흔들림/);
 });
 
-test("폰 확인 버그: 천천히 다가와 12cm 안에 들어오자마자 찍히지 않고, 들어온 뒤 멈춰야 찍힘", async () => {
+test("폰 확인 버그: 천천히 다가와 9cm 안에 들어오자마자 찍히지 않고, 들어온 뒤 멈춰야 찍힘", async () => {
   const app = measuredApp();
   app.el("screen-photo").hidden = true;
-  approach(app, 0.2, 0.13);
-  // 1mm씩 천천히 다가오며 12cm 선을 넘는다(예전에는 넘자마자 찍혔다)
-  for (let mm = 130; mm >= 117; mm--) feed(app, sceneAt(mm / 1000), 3);
+  approach(app, 0.2, 0.1);
+  // 1mm씩 천천히 다가오며 9cm 선을 넘는다(예전에는 넘자마자 찍혔다)
+  for (let mm = 100; mm >= 87; mm--) feed(app, sceneAt(mm / 1000), 3);
   await tick();
   assert.ok(!photoOpen(app), "들어오자마자 찍힘");
   assert.match(app.el("ar-guide").textContent, /잠시 멈춰/);
-  feed(app, sceneAt(0.117), 30); // 멈춤
+  feed(app, sceneAt(0.087), 30); // 멈춤
   await tick();
   assert.ok(photoOpen(app), "멈췄는데 찍히지 않음");
 });
 
-test("과일을 찾은 뒤 크기를 재는 동안 촬영 거리(12cm)까지 다가오라는 안내", () => {
+test("과일을 찾은 뒤 크기를 재는 동안 촬영 거리(5–9cm)까지 다가오라는 안내", () => {
   const app = loadApp();
   startFakeAr(app);
   approachFrames(R, 40, 0.42, 0.22, 14, { noise: 8 }).slice(0, 3).forEach((scene) => feed(app, scene, 3));
-  assert.match(app.el("ar-guide").textContent, /촬영 거리\(12cm\)까지/);
+  assert.match(app.el("ar-guide").textContent, /촬영 거리\(5–9cm\)까지/);
 });
 
 test("폰 확인 버그: 사진 가운데에 꼭지가 있어도 꼭지가 아니라 따라가던 과일로 거리를 잼", async () => {
   const app = measuredApp();
   app.el("screen-photo").hidden = true;
   app.el("btn-auto").click(); // 직접 촬영으로 꼭지가 보이는 순간을 찍는다
-  approach(app, 0.2, 0.1);
-  feed(app, sceneAt(0.1), 6);
+  approach(app, 0.2, 0.07);
+  feed(app, sceneAt(0.07), 6);
   app.el("btn-capture").click();
-  feed(app, { ...sceneAt(0.1), facingStem: 0.9 }, 1); // 카메라 쪽(사진 가운데)에 큰 꼭지
+  feed(app, { ...sceneAt(0.07), facingStem: 0.9 }, 1); // 카메라 쪽(사진 가운데)에 큰 꼭지
   await tick();
   assert.ok(photoOpen(app), "사진 화면이 열리지 않음");
   const d = app.run("photoResult && photoResult.distanceMm");
-  assert.ok(d && Math.abs(d - 100) / 100 < 0.03, `사진 거리 ${d}mm (실제 100mm)`);
+  assert.ok(d && Math.abs(d - 70) / 70 < 0.03, `사진 거리 ${d}mm (실제 70mm)`);
 });
 
 test("폰 확인 버그: 위에서 내려다보며 다가가도 꼭지가 아니라 과일 크기를 재고, 자동 촬영 거리도 맞음", async () => {
@@ -349,22 +349,32 @@ test("폰 확인 버그: 위에서 내려다보며 다가가도 꼭지가 아니
   top(0.42, 0.22, 14).forEach((scene) => feed(app, scene, 3));
   const size = app.run("arResult && arResult.sizeMm");
   assert.ok(size && Math.abs(size - 70) / 70 < 0.03, `크기 ${size}mm (실제 70mm)`);
-  for (let cm = 18; cm >= 10; cm--) feed(app, top((cm / 100) + R, (cm / 100) + R, 2)[0], 3);
-  feed(app, top(0.1 + R, 0.1 + R, 2)[0], 40); // 멈춤 → 자동 촬영
+  for (let cm = 18; cm >= 7; cm--) feed(app, top((cm / 100) + R, (cm / 100) + R, 2)[0], 3);
+  feed(app, top(0.07 + R, 0.07 + R, 2)[0], 40); // 멈춤 → 자동 촬영
   await tick();
   assert.ok(photoOpen(app), "자동 촬영되지 않음");
   const d = app.run("photoResult && photoResult.distanceMm");
-  assert.ok(d && Math.abs(d - 100) / 100 < 0.03, `사진 거리 ${d}mm (실제 100mm)`);
+  assert.ok(d && Math.abs(d - 70) / 70 < 0.03, `사진 거리 ${d}mm (실제 70mm)`);
 });
 
-test("12cm 밖에서는 멈춰 있어도 찍지 않음", async () => {
+test("9cm 밖(예전 한도 안인 11cm)에서는 멈춰 있어도 찍지 않음", async () => {
   const app = measuredApp();
   app.el("screen-photo").hidden = true;
-  approach(app, 0.2, 0.16);
-  feed(app, sceneAt(0.16), 30);
+  approach(app, 0.2, 0.11);
+  feed(app, sceneAt(0.11), 30);
   await tick();
-  assert.ok(!photoOpen(app), "12cm 밖에서 찍힘");
+  assert.ok(!photoOpen(app), "9cm 밖에서 찍힘");
   assert.match(app.el("ar-distance").textContent, /안정됨/);
+});
+
+test("5cm보다 가까우면(4cm) 멈춰 있어도 찍지 않고 「멀리」", async () => {
+  const app = measuredApp();
+  app.el("screen-photo").hidden = true;
+  approach(app, 0.2, 0.04);
+  feed(app, sceneAt(0.04), 30);
+  await tick();
+  assert.ok(!photoOpen(app), "5cm보다 가까운데 찍힘");
+  assert.match(app.el("ar-guide").textContent, /멀리/);
 });
 
 test("자동 촬영을 끄면 멈춰도 찍지 않고 「촬영하세요」, 직접 촬영은 됨", async () => {
@@ -372,13 +382,13 @@ test("자동 촬영을 끄면 멈춰도 찍지 않고 「촬영하세요」, 직
   app.el("screen-photo").hidden = true;
   app.el("btn-auto").click();
   assert.match(app.el("btn-auto").textContent, /끔/);
-  approach(app, 0.2, 0.1);
-  feed(app, sceneAt(0.1), 30);
+  approach(app, 0.2, 0.07);
+  feed(app, sceneAt(0.07), 30);
   await tick();
   assert.ok(!photoOpen(app), "꺼져 있는데 찍힘");
   assert.match(app.el("ar-guide").textContent, /촬영하세요/);
   app.el("btn-capture").click();
-  feed(app, sceneAt(0.1), 1);
+  feed(app, sceneAt(0.07), 1);
   await tick();
   assert.ok(photoOpen(app), "직접 촬영이 안 됨");
 });
@@ -386,15 +396,15 @@ test("자동 촬영을 끄면 멈춰도 찍지 않고 「촬영하세요」, 직
 test("다시 찍기로 돌아오면 바로 또 찍히지 않고, 잠시 뒤 다시 멈추면 찍힘", async () => {
   const app = measuredApp();
   app.el("screen-photo").hidden = true;
-  approach(app, 0.2, 0.1);
-  feed(app, sceneAt(0.1), 30);
+  approach(app, 0.2, 0.07);
+  feed(app, sceneAt(0.07), 30);
   await tick();
   assert.ok(photoOpen(app), "처음 자동 촬영이 안 됨");
   app.el("btn-retake").click();
-  feed(app, sceneAt(0.1), 30); // 약 0.5초
+  feed(app, sceneAt(0.07), 30); // 약 0.5초
   await tick();
   assert.ok(!photoOpen(app), "돌아오자마자 또 찍힘");
-  feed(app, sceneAt(0.1), 90); // 1.5초 뒤
+  feed(app, sceneAt(0.07), 90); // 1.5초 뒤
   await tick();
   assert.ok(photoOpen(app), "기다린 뒤에도 찍히지 않음");
 });

@@ -293,16 +293,28 @@ test("크기 확정: 마지막 5번이 2% 안쪽으로 모여야 정함", () => 
   assert.equal(m.isSizeStable([70, 72, 69, 71.5, 70.2]), false, "4% 흔들림");
 });
 
-// ---------- 16단계: 12cm 안내 ----------
-test("거리 안내: 12cm 밖이면 몇 cm 더 가까이, 안이면 완료, 너무 가까우면 조금 멀리", () => {
-  assert.match(m.distanceGuide(250).text, /13cm 더 가까이/);
-  assert.match(m.distanceGuide(121).text, /1cm 더 가까이/);
-  assert.equal(m.distanceGuide(121).inside, false);
-  assert.equal(m.distanceGuide(120).inside, true, "딱 12cm는 안");
-  assert.equal(m.distanceGuide(60).inside, true, "가까운 쪽 한도는 없음");
+// ---------- 16단계: 촬영 거리(5–9cm) 안내 ----------
+// 당도 판정 모델이 센서–귤 표면 5–9cm에서 학습했으므로 그 안에서만 찍는다
+test("거리 안내: 9cm 밖이면 몇 cm 더 가까이, 5–9cm면 완료, 5cm보다 가깝거나 화면에 다 안 들어오면 조금 멀리", () => {
+  assert.match(m.distanceGuide(250).text, /16cm 더 가까이/);
+  assert.match(m.distanceGuide(91).text, /1cm 더 가까이/);
+  assert.equal(m.distanceGuide(91).inside, false);
+  assert.equal(m.distanceGuide(120).inside, false, "예전 한도(12cm)는 이제 밖");
+  assert.equal(m.distanceGuide(90).inside, true, "딱 9cm는 안");
+  assert.equal(m.distanceGuide(70).inside, true);
+  assert.equal(m.distanceGuide(50).inside, true, "딱 5cm는 안");
+  assert.equal(m.distanceGuide(45).inside, false, "5cm보다 가까움");
+  assert.match(m.distanceGuide(45).text, /1cm 멀리/);
   assert.match(m.distanceGuide(40, true).text, /조금 멀리/);
   assert.equal(m.distanceGuide(40, true).inside, false);
   assert.equal(m.distanceGuide(NaN).inside, false);
+});
+
+test("센서 거리: 카메라 거리에서 카메라–센서 앞뒤 차이를 뺀다(지금은 바로 옆이라 0)", () => {
+  assert.equal(m.SENSOR_OFFSET_MM, 0);
+  assert.equal(m.sensorDistanceMm(70), 70);
+  assert.equal(m.sensorDistanceMm(70, 10), 60, "센서가 카메라보다 1cm 앞에 있으면 1cm 짧음");
+  assert.equal(m.distanceGuide(95, false, undefined, 10).inside, true, "센서가 1cm 앞이면 카메라 9.5cm = 센서 8.5cm");
 });
 
 // ---------- 17단계: 안정 판정 ----------

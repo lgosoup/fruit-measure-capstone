@@ -393,19 +393,33 @@ function isSizeStable(history, count = 5, ratio = 0.02) {
 }
 
 // ---------- 측정 거리 안내 ----------
-// 근적외선은 신호가 희석되지 않는 가까운 거리에서 잰다. 정확히 한 값일 필요는 없고 한도(12cm) 안이면 된다
-const DISTANCE_LIMIT_MM = 120;
+// 당도 판정 모델은 센서–귤 표면 5–9cm에서 잰 값으로 학습했다(model/brix.py 수확 판정). 그 안에서만 찍는다
+const DISTANCE_MIN_MM = 50;
+const DISTANCE_LIMIT_MM = 90;
+// 카메라와 센서의 앞뒤 차이(mm, 센서가 카메라보다 과일 쪽으로 나와 있으면 +). 지금은 센서가 카메라 바로 옆이라 0.
+// 실물을 붙인 뒤 잰 값으로 바꾼다
+const SENSOR_OFFSET_MM = 0;
+
+// 카메라~과일 표면 거리 → 센서~과일 표면 거리
+function sensorDistanceMm(cameraMm, offsetMm = SENSOR_OFFSET_MM) {
+  return cameraMm - offsetMm;
+}
 
 // distanceMm: 카메라~과일 표면 거리(mm). 과일이 화면에 다 들어오지 않으면 cut = true
-// 반환: { inside: 한도 안인가, text: 안내 }
-function distanceGuide(distanceMm, cut = false, limitMm = DISTANCE_LIMIT_MM) {
+// 반환: { inside: 촬영 거리 안인가, text: 안내 }. 판단은 센서 거리로 한다
+function distanceGuide(distanceMm, cut = false, limitMm = DISTANCE_LIMIT_MM, offsetMm = SENSOR_OFFSET_MM, minMm = DISTANCE_MIN_MM) {
   if (cut) return { inside: false, text: "너무 가깝습니다. 과일이 화면에 다 들어오게 조금 멀리 떨어져 주세요" };
   if (!(distanceMm > 0)) return { inside: false, text: "과일을 찾는 중입니다" };
-  if (distanceMm > limitMm) {
-    const cm = Math.max(1, Math.ceil((distanceMm - limitMm) / 10));
+  const d = sensorDistanceMm(distanceMm, offsetMm);
+  if (d > limitMm) {
+    const cm = Math.max(1, Math.ceil((d - limitMm) / 10));
     return { inside: false, text: `촬영하려면 ${cm}cm 더 가까이 다가가 주세요` };
   }
-  return { inside: true, text: `${limitMm / 10}cm 안에 들어왔습니다` };
+  if (d < minMm) {
+    const cm = Math.max(1, Math.ceil((minMm - d) / 10));
+    return { inside: false, text: `너무 가깝습니다. ${cm}cm 멀리 떨어져 주세요` };
+  }
+  return { inside: true, text: `촬영 거리(${minMm / 10}–${limitMm / 10}cm) 안에 들어왔습니다` };
 }
 
 // ---------- 안정 판정 ----------
@@ -442,7 +456,7 @@ function solveLinear(A, b) {
 
 if (typeof module !== "undefined") {
   module.exports = {
-    fitSphereViews, solveLinear, isSizeStable, MIN_BASELINE_M, distanceGuide, DISTANCE_LIMIT_MM, distanceStability,
+    fitSphereViews, solveLinear, isSizeStable, MIN_BASELINE_M, distanceGuide, DISTANCE_LIMIT_MM, DISTANCE_MIN_MM, SENSOR_OFFSET_MM, sensorDistanceMm, distanceStability,
     transformPoint, projectToScreen, intrinsicsFromProjection, correctRoundFruit, measureFruitAr,
     pixelToRay, distanceFromPhoto, fitCone, coneError, coneOutline, distanceFromCone, cameraDirToWorld,
     measureFruitCone, normalize, coneRays, raysToPixels, worldDirToCamera, stretchPoint, stretchDir, spheroidRadiusAlong, viewTiltDeg,

@@ -67,11 +67,11 @@ let arResult = null;
 let frameCount = 0;
 let arReady = false;      // AR이 한 번이라도 폰 위치를 잡았는가. 그 전에는 놓쳤다는 안내 대신 찾는 중이라고 한다
 let trackedCount = 0;     // 지금 과일을 연달아 따라간 횟수. 충분히 따라간 과일을 놓쳤을 때만 놓쳤다고 알린다
-// 크기가 정해진 뒤 따라가는 과일의 화면 속 크기로 구한 거리 { distanceMm, cut }. wasInside: 직전에 12cm 안이었는가
+// 크기가 정해진 뒤 따라가는 과일의 화면 속 크기로 구한 거리 { distanceMm, cut }. wasInside: 직전에 촬영 거리(5–9cm) 안이었는가
 let liveDistance = null;
 let wasInside = false;
 // distanceHistory: 크기를 잰 뒤 따라가며 구한 거리(mm). 안정 판정에 쓴다
-// autoCapture: 12cm 안에서 안정되면 알아서 찍을지, autoHold: 남은 자동 촬영 대기 프레임
+// autoCapture: 촬영 거리(5–9cm) 안에서 안정되면 알아서 찍을지, autoHold: 남은 자동 촬영 대기 프레임
 let distanceHistory = [];
 let autoCapture = true;
 let autoHold = 0;
@@ -229,7 +229,7 @@ function arGuideText(emulated) {
   }
   if (emulated) return arReady ? "AR이 폰 위치를 놓쳤습니다. 조금 떨어져 천천히 움직여 주세요" : SEARCHING;
   const moved = views.length > 1 ? Math.round(maxBaselineCm(views)) : 0;
-  return `과일을 찾았습니다. 크기를 재면서 촬영 거리(12cm)까지 천천히 다가오세요 (${views.length}곳 측정 · ${moved}cm 이동)`;
+  return `과일을 찾았습니다. 크기를 재면서 촬영 거리(5–9cm)까지 천천히 다가오세요 (${views.length}곳 측정 · ${moved}cm 이동)`;
 }
 
 // 과일이 화면의 짧은 변 절반 넘게 차지하는가(사진 속 지름 기준)
@@ -238,7 +238,7 @@ function fillsScreen(fruit, image) {
   return 2 * radiusPx > 0.5 * Math.min(image.width, image.height);
 }
 
-// 크기를 잰 뒤 화면 아래쪽에 표면까지 거리를 크게 보여 준다. 12cm 안이면 초록색
+// 크기를 잰 뒤 화면 아래쪽에 표면까지 거리를 크게 보여 준다. 촬영 거리(5–9cm) 안이면 초록색
 function showDistance() {
   const show = arResult !== null && target !== null && liveDistance !== null && !liveDistance.cut;
   arDistance.hidden = !show;
@@ -337,19 +337,19 @@ function updateTarget(view, layer, emulated) {
   const matrix = Array.from(view.transform.matrix);
   target = { ...found, k, matrix, position };
 
-  // 크기가 정해진 뒤에는 화면 속 크기로 거리를 구한다. 12cm 안에 들어오는 순간 진동으로도 알린다
+  // 크기가 정해진 뒤에는 화면 속 크기로 거리를 구한다. 촬영 거리(5–9cm)에 들어오는 순간 진동으로도 알린다
   if (arResult) {
     liveDistance = { distanceMm: distanceFromCone(found.cone, arResult.sizeMm).distanceMm, cut: false };
     const inside = distanceGuide(liveDistance.distanceMm).inside;
     if (inside && !wasInside) {
       if (navigator.vibrate) navigator.vibrate(80);
-      // 다가오다 멈칫한 값까지 안정으로 치지 않게, 12cm 안에 들어온 뒤의 값으로만 안정을 판정한다
+      // 다가오다 멈칫한 값까지 안정으로 치지 않게, 촬영 거리 안에 들어온 뒤의 값으로만 안정을 판정한다
       distanceHistory = [];
     }
     wasInside = inside;
     distanceHistory.push(liveDistance.distanceMm);
     if (distanceHistory.length > 30) distanceHistory.shift();
-    // 12cm 안에서 잠시 멈추면(안정) 그 순간을 찍는다. 이 순간이 근적외선을 비추고 재는 순간이다
+    // 촬영 거리(5–9cm) 안에서 잠시 멈추면(안정) 그 순간을 찍는다. 이 순간이 근적외선을 비추고 재는 순간이다
     if (inside && autoCapture && autoHold === 0 && distanceStability(distanceHistory).stable) captureRequested = true;
     return;
   }
