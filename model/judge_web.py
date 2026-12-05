@@ -6,7 +6,7 @@ python -X utf8 model/judge_web.py [판정기록.csv] [--port COM3] [--model grad
   --demo: 장치 없이 가짜 값으로 화면 연습(판정 값은 의미 없음)
 
 흐름: 연결 → 현장에서 기준판 한 번(센서에서 7cm) → 귤마다 [폰 앱으로 잰 지름 입력 → 측정] → 판정.
-잰 값은 측정 프로그램과 같은 형식으로 판정기록.csv(+ _기준판.csv)에 남는다(나중에 학습 자료로 쓸 수 있게).
+잰 값은 판정기록.csv(+ _기준판.csv)에 남는다(측정 프로그램과 같은 형식).
 """
 import argparse
 import datetime
