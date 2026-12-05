@@ -88,8 +88,11 @@ with tempfile.TemporaryDirectory() as d:
     # 저장 파일은 brix.py로 그대로 읽힘(나중에 학습 자료)
     check("brix.py로 읽힘", len(B.load(path)) == 2 + 1)  # 귤 2번 + 기준판 1번
 
-    # 웹서버 왕복
+    # 웹서버 왕복(이미 켜진 프로그램이 있어도 같은 포트를 잡지 않아야 함)
+    other, other_url = J.serve(J.App(os.path.join(d, "다른.csv"), "2026-12-05", demo=True, model=model))
     httpd, url = J.serve(app)
+    check("이미 쓰는 포트는 건너뜀", url != other_url, f"{other_url} / {url}")
+    other.server_close()
     import threading
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     page = urllib.request.urlopen(url).read().decode("utf-8")
@@ -97,7 +100,7 @@ with tempfile.TemporaryDirectory() as d:
     req = urllib.request.Request(url + "api/measure", data=json.dumps({"diameter": "65"}).encode(),
                                  headers={"Content-Type": "application/json"})
     j = json.loads(urllib.request.urlopen(req).read())
-    check("웹으로 판정", j["ok"] and j["state"]["last"]["fid"] == "3")
+    check("웹으로 판정", j["ok"] and j["state"]["last"]["fid"] == "3", str(j.get("error")) + " " + str(j["state"]["last"]["fid"]))
     httpd.shutdown()
 
 print(f"\n모두 통과 ({passed}개)")

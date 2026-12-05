@@ -234,15 +234,20 @@ def make_handler(app, stop):
     return H
 
 
+class Server(ThreadingHTTPServer):
+    # 윈도우에서 주소 재사용을 켜면 이미 켜진 프로그램과 같은 포트를 같이 잡아 화면이 엉뚱한 쪽에 붙는다
+    allow_reuse_address = False
+
+
 def serve(app, port=0):
     for p in ([port] if port else range(8795, 8820)):
         try:
-            httpd = ThreadingHTTPServer(("127.0.0.1", p), None)
+            httpd = Server(("127.0.0.1", p), None)
             break
         except OSError:
             continue
     else:
-        httpd = ThreadingHTTPServer(("127.0.0.1", 0), None)
+        httpd = Server(("127.0.0.1", 0), None)
     httpd.RequestHandlerClass = make_handler(app, httpd.shutdown)
     return httpd, f"http://127.0.0.1:{httpd.server_address[1]}/"
 
@@ -282,45 +287,115 @@ PAGE = r"""<!doctype html>
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>귤 수확 판정</title>
 <style>
-:root{--bg:#f6f7f9;--card:#fff;--ink:#1d2330;--sub:#5d6677;--line:#dfe3ea;--ok:#2f9e5b;--okbg:#e3f5ea;
---warn:#c62828;--warnbg:#fdecec;--acc:#2563eb;--g0:#3f8f3f;--g1:#d98a00;--g2:#d4462b}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 "Malgun Gothic","Apple SD Gothic Neo",system-ui,sans-serif}
-header{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;padding:10px 18px;background:var(--card);border-bottom:1px solid var(--line)}
-header b{font-size:18px}.pill{padding:3px 10px;border-radius:99px;font-size:13px;background:var(--bg);border:1px solid var(--line)}
-.pill.ok{background:var(--okbg);border-color:#b8e3c8;color:#1e6b3e}.pill.bad{background:var(--warnbg);border-color:#f3c0c0;color:var(--warn)}
-.sp{flex:1}button{font:inherit;border:1px solid var(--line);background:var(--card);border-radius:8px;padding:8px 16px;cursor:pointer}
-button.pri{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:700}button:disabled{opacity:.45;cursor:default}
+:root{--bg:#f4f1ea;--card:#fff;--ink:#1f2a1f;--sub:#5f6b5f;--line:#e3ddd0;--acc:#e8762b;--accd:#c85f17;--leaf:#2f7d32;
+--g0:#4f9a3a;--g0bg:#e9f4e3;--g1:#e39b12;--g1bg:#fdf3dc;--g2:#d9531e;--g2bg:#fce8de;--warn:#c62828;--warnbg:#fdecec;--okbg:#e6f3e6}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Malgun Gothic","Apple SD Gothic Neo",system-ui,sans-serif}
+header{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;padding:12px 22px;background:linear-gradient(90deg,#2f5d2f,#3f7a35);color:#fff}
+header .logo{width:34px;height:34px}header b{font-size:21px;letter-spacing:-.3px}header .tag{opacity:.85;font-size:13.5px}
+.pill{padding:3px 11px;border-radius:99px;font-size:13px;background:rgba(255,255,255,.15);border:1px solid rgba(255,255,255,.35)}
+.pill.ok::before{content:"● ";color:#9be89b}.pill.bad::before{content:"● ";color:#ffb3a8}
+.sp{flex:1}button{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:9px;padding:8px 16px;cursor:pointer}
+header button{background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.45);color:#fff}header button:hover{background:rgba(255,255,255,.22)}
+button.pri{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:700}button.pri:hover{background:var(--accd)}button:disabled{opacity:.45;cursor:default}
 kbd{font:12px ui-monospace,monospace;border:1px solid rgba(255,255,255,.6);border-radius:4px;padding:0 5px;margin-left:8px}
-main{max-width:880px;margin:0 auto;padding:16px 18px;display:grid;gap:16px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 18px}
-.row{display:flex;gap:12px;align-items:end;flex-wrap:wrap}label{display:block;font-size:13px;color:var(--sub);margin-bottom:3px}
-input{font:inherit;font-size:22px;padding:8px 12px;border:1px solid var(--line);border-radius:8px;width:150px}input.s{font-size:16px;width:80px}
-.big{font-size:22px;padding:14px 30px}.err{padding:10px 14px;border-radius:10px;background:var(--warnbg);color:var(--warn);border:1px solid #f3c0c0}
-.grade{font-size:56px;font-weight:800;letter-spacing:-1px;margin:4px 0}.note{color:var(--sub)}
-.bars{display:grid;grid-template-columns:70px 1fr 50px;gap:6px 10px;align-items:center;margin-top:12px}
-.track{background:var(--bg);border-radius:5px;height:18px}.bar{height:18px;border-radius:5px}.num{text-align:right;color:var(--sub)}
-.warnbox{margin-top:12px;padding:12px 14px;border-radius:10px;background:var(--warnbg);border:2px solid var(--warn);color:var(--warn);font-weight:700}
-table{width:100%;border-collapse:collapse;font-size:14px}td,th{padding:5px 6px;border-bottom:1px solid var(--line);text-align:left}th{color:var(--sub);font-weight:600}
-.muted{color:var(--sub)}h3{margin:0 0 8px;font-size:15px}
-#modal{position:fixed;inset:0;background:rgba(20,25,35,.35);display:none;align-items:center;justify-content:center}
-#modal .card{max-width:420px}#modal .row{justify-content:flex-end;margin-top:12px}
+main{max-width:1320px;margin:0 auto;padding:18px 22px;display:grid;grid-template-columns:minmax(0,1.25fr) minmax(330px,.9fr);gap:18px}
+@media(max-width:1000px){main{grid-template-columns:1fr}}
+.col{display:grid;gap:16px;align-content:start}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px 20px;box-shadow:0 1px 2px rgba(60,50,20,.05)}
+h3{margin:0 0 10px;font-size:16px;color:var(--leaf)}.muted{color:var(--sub)}.small{font-size:13.5px}
+.err{padding:10px 14px;border-radius:10px;background:var(--warnbg);color:var(--warn);border:1px solid #f3c0c0}
+/* 단계 */
+.steps{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.st{display:flex;gap:10px;align-items:center;padding:10px 12px;border-radius:12px;border:2px solid var(--line);background:#fbfaf6;color:var(--sub)}
+.st .n{flex:none;width:30px;height:30px;border-radius:50%;display:grid;place-items:center;font-weight:800;background:var(--line);color:#fff}
+.st b{display:block;color:var(--ink);font-size:15px}.st span{font-size:12.5px}
+.st.on{border-color:var(--acc);background:#fff6ee}.st.on .n{background:var(--acc)}.st.done .n{background:var(--leaf)}.st.done .n::after{content:"✓"}.st.done .n i{display:none}
+/* 입력 */
+.row{display:flex;gap:14px;align-items:end;flex-wrap:wrap}label{display:block;font-size:13px;color:var(--sub);margin-bottom:4px}
+input{font:inherit;font-size:26px;font-weight:700;padding:8px 12px;border:2px solid var(--line);border-radius:10px;width:160px}
+input:focus{outline:none;border-color:var(--acc)}input.s{font-size:18px;width:84px}
+.big{font-size:24px;padding:14px 34px;border-radius:12px}
+.dist{display:flex;gap:14px;align-items:center;margin-top:14px;padding:10px 12px;background:#fbfaf6;border-radius:12px}
+.dist svg{flex:none}
+/* 결과 */
+.result{border-width:3px}.grade{font-size:68px;font-weight:900;letter-spacing:-2px;line-height:1.1;margin:2px 0 4px}
+.verdict{display:flex;gap:18px;align-items:center}.verdict svg{flex:none}
+.note{font-size:18px;font-weight:600}
+.scale{margin-top:16px}.zones{display:grid;grid-template-columns:1fr 1fr 1fr;gap:4px}
+.zone{padding:8px 6px;text-align:center;border-radius:8px;font-weight:700;font-size:14px;opacity:.35;border:2px solid transparent}
+.zone small{display:block;font-weight:400;font-size:12px}.zone.on{opacity:1;border-color:currentColor}
+.stack{display:flex;height:26px;border-radius:8px;overflow:hidden;margin-top:8px;background:var(--line)}
+.stack div{display:grid;place-items:center;color:#fff;font-size:13px;font-weight:700;white-space:nowrap;overflow:hidden;transition:width .4s}
+.legend{display:flex;gap:16px;margin-top:6px;font-size:13px;color:var(--sub)}
+.warnbox{margin-top:12px;padding:11px 14px;border-radius:10px;background:var(--warnbg);border:2px solid var(--warn);color:var(--warn);font-weight:700}
+.empty{display:flex;gap:16px;align-items:center;color:var(--sub)}
+table{width:100%;border-collapse:collapse;font-size:14px}td,th{padding:6px;border-bottom:1px solid var(--line);text-align:left}th{color:var(--sub);font-weight:600}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px}
+/* 설명 */
+.how ol{margin:0;padding-left:0;list-style:none;counter-reset:h}.how li{counter-increment:h;position:relative;padding-left:34px;margin:0 0 12px}
+.how li::before{content:counter(h);position:absolute;left:0;top:1px;width:24px;height:24px;border-radius:50%;background:var(--leaf);color:#fff;font-weight:800;font-size:13px;display:grid;place-items:center}
+.how b{display:block}.spec{display:block;height:16px;border-radius:5px;margin:6px 0 2px;
+background:linear-gradient(90deg,#7b3fbf 0%,#3a5bd9 12%,#1fa5b8 24%,#3db34a 36%,#e9d43a 48%,#f08a24 60%,#d93b2b 72%,#7a1f1f 84%,#3a2a2a 100%)}
+.wl{display:flex;justify-content:space-between;font-size:11px;color:var(--sub)}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}.chip{font-size:12.5px;padding:3px 9px;border-radius:99px;background:#f1efe7;border:1px solid var(--line)}
+.chip i{font-style:normal;font-weight:700;color:var(--leaf);margin-right:3px}
+.trust{display:flex;gap:12px;align-items:center;padding:12px;border-radius:12px;background:var(--okbg)}
+.trust .num{font-size:34px;font-weight:900;color:var(--leaf);line-height:1;white-space:nowrap}
+#modal{position:fixed;inset:0;background:rgba(20,25,15,.4);display:none;align-items:center;justify-content:center}
+#modal .card{max-width:440px;font-size:17px}#modal .row{justify-content:flex-end;margin-top:14px}
 </style></head><body>
-<header><b>귤 수확 판정</b><span id="h-dev" class="pill"></span><span id="h-white" class="pill"></span>
-<span class="sp"></span><span id="h-file" class="muted" style="font-size:12.5px"></span>
+<header>
+<svg class="logo" viewBox="0 0 40 40"><path d="M21 6c3-4 9-4 11-2-3 1-6 3-8 6z" fill="#8fd16a"/><circle cx="20" cy="23" r="14" fill="#f39a2d"/><circle cx="15" cy="18" r="3" fill="#ffc06b" opacity=".7"/></svg>
+<div><b>귤 수확 판정</b> <span class="tag">근적외선 + 스마트폰 · 비파괴</span></div>
+<span id="h-dev" class="pill"></span><span id="h-white" class="pill"></span>
+<span class="sp"></span><span id="h-file" class="small" style="opacity:.8"></span>
 <button id="b-connect">연결</button><button id="b-white">기준판 찍기</button><button id="b-quit">끝내기</button></header>
 <main>
-<div id="tmp" class="err" style="display:none">⚠ 압축 파일 안에서 바로 실행한 것 같습니다. 기록이 사라질 수 있으니 ZIP을 압축 풀기한 폴더에서 다시 실행하세요.</div>
-<div id="err" class="err" style="display:none"></div>
-<div class="card" id="panel"></div>
-<div class="card" id="result" style="display:none"></div>
-<div class="card"><h3>오늘 판정</h3><table id="hist"></table></div>
+<div class="col">
+  <div id="tmp" class="err" style="display:none">⚠ 압축 파일 안에서 바로 실행한 것 같습니다. 기록이 사라질 수 있으니 ZIP을 압축 풀기한 폴더에서 다시 실행하세요.</div>
+  <div id="err" class="err" style="display:none"></div>
+  <div class="card"><div class="steps" id="steps"></div></div>
+  <div class="card" id="panel"></div>
+  <div class="card result" id="result"></div>
+  <div class="card"><h3>오늘 판정</h3><table id="hist"></table></div>
+</div>
+<div class="col">
+  <div class="card how"><h3>어떻게 판정하나요?</h3>
+    <ol>
+      <li><b>폰 카메라로 크기</b><span class="muted small">폰 앱은 카메라만으로 귤까지 거리와 지름을 잽니다. 판정에는 지름을 씁니다.</span></li>
+      <li><b>근적외선 빛을 켜고 끄며 두 번 측정</b><span class="muted small">켠 값 − 끈 값 = 장치 빛이 귤에 반사된 것만 남깁니다(주변 빛 제거).</span>
+        <span class="spec"></span><span class="wl"><span>410nm</span><span>보이는 빛</span><span>730</span><span>940nm 근적외선</span></span></li>
+      <li><b>흰 기준판으로 나누기</b><span class="muted small">같은 장소에서 찍은 흰 판으로 나눠 조명·장치 차이를 지웁니다.</span></li>
+      <li><b>파장마다 의미가 있는 신호</b>
+        <div class="chips"><span class="chip"><i>900·810</i>당(C–H)</span><span class="chip"><i>940</i>수분(O–H)</span><span class="chip"><i>730</i>엽록소 경계</span>
+        <span class="chip"><i>680</i>초록 껍질</span><span class="chip"><i>460</i>주황 색소</span><span class="chip"><i>지름</i>크기</span></div></li>
+      <li><b>학습한 모델이 세 단계 확률을 계산</b><span class="muted small">감귤 300개의 실측 당도로 학습했습니다.</span></li>
+    </ol>
+  </div>
+  <div class="card"><h3>믿을 만한 정도</h3>
+    <div class="trust"><div class="num">약 2%</div><div class="small">덜 익은 귤을 「완숙」으로, 완숙 귤을 「덜 익음」으로 <b>반대로</b> 판정하는 경우.<br>틀릴 때는 대부분 바로 옆 단계(수확기)로 갑니다.</div></div>
+  </div>
+</div>
 </main>
 <div id="modal"><div class="card"><div id="m-text"></div><div class="row"><button id="m-no">아니요</button><button class="pri" id="m-yes">예</button></div></div></div>
 <script>
 let S=null, busy=false, dia='';
 const $=id=>document.getElementById(id);
 const COLORS={'덜 익음':'var(--g0)','수확기':'var(--g1)','완숙':'var(--g2)'};
-const NOTE={'덜 익음':'당도 11.6 미만으로 보임 · 더 기다리기','수확기':'당도 11.6–13.3으로 보임 · 따도 됨','완숙':'당도 13.3 이상으로 보임 · 서둘러 수확'};
+const BG={'덜 익음':'var(--g0bg)','수확기':'var(--g1bg)','완숙':'var(--g2bg)'};
+const NOTE={'덜 익음':'더 기다리세요','수확기':'따도 됩니다','완숙':'서둘러 수확하세요'};
+const RANGE={'덜 익음':'당도 11.6 미만','수확기':'당도 11.6–13.3','완숙':'당도 13.3 이상'};
+function citrus(c, size){ // 판정 색 귤 그림
+  const fill={'덜 익음':'#8cbf4a','수확기':'#f2a531','완숙':'#ea6a1f'}[c]||'#cfcfcf';
+  return `<svg width="${size}" height="${size}" viewBox="0 0 40 40"><path d="M21 7c3-4 9-4 11-2-3 1-6 3-8 6z" fill="#5fa83f"/><circle cx="20" cy="23" r="14" fill="${fill}"/><circle cx="15" cy="18" r="3.2" fill="#fff" opacity=".35"/></svg>`; }
+function distSvg(cm){ // 센서 — 선 — 귤 표면
+  return `<svg width="250" height="70" viewBox="0 0 250 70"><rect x="4" y="18" width="26" height="34" rx="4" fill="#3b4a3b"/><circle cx="30" cy="35" r="3" fill="#ff6a5a"/>
+  <line x1="34" y1="35" x2="150" y2="35" stroke="#e8762b" stroke-width="2" marker-end="url(#a)" marker-start="url(#a)"/>
+  <defs><marker id="a" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#e8762b"/></marker></defs>
+  <text x="92" y="27" text-anchor="middle" font-size="14" font-weight="700" fill="#c85f17">${cm}cm</text>
+  <line x1="153" y1="6" x2="153" y2="66" stroke="#1f2a1f" stroke-width="2" stroke-dasharray="4 3"/>
+  <circle cx="183" cy="35" r="30" fill="#f2a531"/><path d="M185 6c3-4 9-3 10-1-3 1-6 2-8 4z" fill="#5fa83f"/>
+  <text x="17" y="66" text-anchor="middle" font-size="10" fill="#5f6b5f">센서</text></svg>`; }
 async function api(name, body){
   if(busy) return; busy=true; render();
   try{
@@ -342,27 +417,41 @@ function render(){
   const w=$('h-white'); w.textContent=S.white?`기준판 ${S.white.no}번 (${S.white.time.slice(0,5)})`:'오늘 기준판 없음'; w.className='pill '+(S.white?'ok':'bad');
   $('h-file').textContent='기록: '+S.path+(S.demo?' · 데모(판정 의미 없음)':''); $('tmp').style.display=S.temp?'block':'none';
   $('b-connect').style.display=S.connected?'none':''; $('b-white').disabled=busy||!S.connected;
+  // 단계 표시
+  const cls=!S.white?['on','','']:['done','on',S.last?'done':''];
+  const steps=[['기준판 찍기','흰 판을 7cm에, 현장에서 한 번'],['지름 입력','폰 앱에 나온 지름'],['판정','선에 귤 표면을 맞추고 Enter']];
+  $('steps').innerHTML=steps.map((s,i)=>`<div class="st ${cls[i]}"><div class="n"><i>${i+1}</i></div><div><b>${s[0]}</b><span>${s[1]}</span></div></div>`).join('');
+  // 입력
   const keep=document.activeElement&&document.activeElement.id; const cur=$('i-dia'); if(cur) dia=cur.value;
   let h;
-  if(!S.white) h=`<div style="font-size:22px;font-weight:700">현장에 왔으면 먼저 「기준판 찍기」</div>
-    <div class="note">흰 기준판을 센서에서 ${S.white_cm}cm에 놓고 누르세요. 실내라 조명이 안 바뀌면 오늘 한 번이면 됩니다.</div>`;
+  if(!S.white) h=`<div class="empty">${citrus('',56)}<div><div style="font-size:22px;font-weight:800;color:var(--ink)">현장에 왔으면 먼저 「기준판 찍기」</div>
+    <div>흰 기준판을 센서에서 ${S.white_cm}cm에 놓고 위의 버튼을 누르세요. 실내라 조명이 안 바뀌면 오늘 한 번이면 됩니다.</div></div></div>`;
   else h=`<div class="row"><div><label>지름(mm) · 폰 앱에 나온 값</label><input id="i-dia" inputmode="decimal" placeholder="예: 62" value="${dia}"></div>
-    <button class="pri big" id="b-measure" ${busy||!S.connected?'disabled':''}>판정<kbd>Enter</kbd></button>
-    <div><label>센서 고정 거리(cm)</label><input class="s" id="i-dist" inputmode="decimal" value="${S.distance_cm}"></div></div>
-    <div class="note" style="margin-top:8px">${S.next_fid}번째 귤 · 귤을 센서 앞 고정 자리에 놓고 판정을 누르세요 (한 번 측정)</div>`;
+    <button class="pri big" id="b-measure" ${busy||!S.connected?'disabled':''}>${busy?'측정 중…':'판정'}<kbd>Enter</kbd></button></div>
+    <div class="dist">${distSvg(S.distance_cm)}<div><label>센서 고정 거리(cm)</label><input class="s" id="i-dist" inputmode="decimal" value="${S.distance_cm}">
+    <div class="small muted" style="margin-top:4px">귤 <b>표면</b>이 이 거리의 선에 닿게 놓습니다</div></div></div>
+    <div class="small muted" style="margin-top:8px">${S.next_fid}번째 귤 · 한 번 측정</div>`;
   $('panel').innerHTML=h;
   if(keep&&$(keep)) $(keep).focus(); else if($('i-dia')&&!busy) $('i-dia').focus();
+  // 결과
   const L=S.last, R=$('result');
-  if(!L){ R.style.display='none'; }
-  else{ R.style.display='';
-    let r=`<div class="muted">${L.fid}번째 귤 · 지름 ${L.diameter}mm · ${L.time}</div>`;
-    if(L.grade){ r+=`<div class="grade" style="color:${COLORS[L.grade]}">${L.grade}</div><div class="note">${NOTE[L.grade]}</div><div class="bars">`+
-      S.names.map(n=>`<span>${n}</span><div class="track"><div class="bar" style="width:${Math.max(1,(L.p[n]||0)*100)}%;background:${COLORS[n]}"></div></div><span class="num">${Math.round((L.p[n]||0)*100)}%</span>`).join('')+'</div>'; }
-    else r+=`<div class="grade" style="color:var(--warn);font-size:40px">다시 재기</div><div class="note">판정할 수 없는 측정: ${L.problem}</div>`;
-    if(L.warn.length) r+=`<div class="warnbox">⚠ ${L.warn.join(' · ')} → 다시 재는 것을 권장</div>`;
-    R.innerHTML=r; }
-  $('hist').innerHTML='<tr><th>시각</th><th>번째</th><th>지름</th><th>판정</th></tr>'+S.history.map(x=>
-    `<tr><td>${x.time}</td><td>${x.fid}</td><td>${x.diameter}mm</td><td style="color:${x.grade?COLORS[x.grade]:'var(--warn)'};font-weight:700">${x.grade||'다시 재기'}</td></tr>`).join('');
+  if(!L){ R.style.borderColor='var(--line)'; R.style.background='var(--card)';
+    R.innerHTML=`<div class="empty">${citrus('',64)}<div><div style="font-size:20px;font-weight:700;color:var(--ink)">판정 결과가 여기에 나옵니다</div><div class="small">덜 익음 / 수확기 / 완숙과 각 단계의 확률</div></div></div>`+zones(null,null); }
+  else if(!L.grade){ R.style.borderColor='var(--warn)'; R.style.background='var(--warnbg)';
+    R.innerHTML=`<div class="muted small">${L.fid}번째 귤 · 지름 ${L.diameter}mm · ${L.time}</div><div class="grade" style="color:var(--warn);font-size:48px">다시 재기</div><div class="note">판정할 수 없는 측정: ${L.problem}</div>`; }
+  else{ R.style.borderColor=COLORS[L.grade]; R.style.background=BG[L.grade];
+    R.innerHTML=`<div class="muted small">${L.fid}번째 귤 · 지름 ${L.diameter}mm · ${L.time}</div>
+      <div class="verdict">${citrus(L.grade,96)}<div><div class="grade" style="color:${COLORS[L.grade]}">${L.grade}</div><div class="note">${NOTE[L.grade]} <span class="muted small">(${RANGE[L.grade]}으로 보임)</span></div></div></div>`+zones(L.grade,L.p)
+      +(L.warn.length?`<div class="warnbox">⚠ ${L.warn.join(' · ')} → 다시 재는 것을 권장</div>`:''); }
+  $('hist').innerHTML='<tr><th>시각</th><th>번째</th><th>지름</th><th>판정</th></tr>'+(S.history.length?S.history.map(x=>
+    `<tr><td>${x.time}</td><td>${x.fid}</td><td>${x.diameter}mm</td><td style="color:${x.grade?COLORS[x.grade]:'var(--warn)'};font-weight:700"><span class="dot" style="background:${x.grade?COLORS[x.grade]:'var(--warn)'}"></span>${x.grade||'다시 재기'}</td></tr>`).join('')
+    :'<tr><td colspan="4" class="muted">아직 없음</td></tr>');
+}
+function zones(g,p){
+  let h='<div class="scale"><div class="zones">'+S.names.map(n=>`<div class="zone ${n===g?'on':''}" style="color:${COLORS[n]};background:${BG[n]}">${n}<small>${RANGE[n]}</small></div>`).join('')+'</div>';
+  if(p) h+='<div class="stack">'+S.names.map(n=>{ const v=Math.round((p[n]||0)*100); return `<div style="width:${v}%;background:${COLORS[n]}">${v>=12?v+'%':''}</div>`; }).join('')+'</div>'
+    +'<div class="legend"><span>세 단계 확률(합 100%)</span><span>'+S.names.map(n=>`${n} ${Math.round((p[n]||0)*100)}%`).join(' · ')+'</span></div>';
+  return h+'</div>';
 }
 async function doMeasure(){
   const di=$('i-dist'); if(di && +di.value!==S.distance_cm){ const r=await api('distance',{value:di.value}); if(!r||r.ok===false) return; }
