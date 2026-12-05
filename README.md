@@ -77,6 +77,19 @@ python -X utf8 model/brix.py grade-train 데이터셋/측정.csv --brix 데이�
 python -X utf8 model/brix.py grade grade.pkl 새측정.csv      # 과일별 범위 확률과 판정(여러 번 잰 것은 평균)
 ```
 
+#### 현장 판정 프로그램 (`model/judge_web.py`, 노트북)
+
+- 펌웨어는 측정 기록 때 것을 그대로 쓴다. 장치를 노트북에 USB로 꽂고 실행하면 브라우저 화면이 열린다.
+- 센서(근적외선 광원·센서)는 고정해 두고(기본 7cm, 화면에서 5–9cm 안으로 바꿀 수 있음) 귤을 그 앞에 놓는다. 폰은 지름만 잰다.
+- 순서: 연결 → 현장에서 기준판 한 번(7cm) → 귤마다 [폰 앱 지름 입력 → 판정(한 번 측정)] → 덜 익음 / 수확기 / 완숙과 세 확률. 판정할 수 없는 측정(신호 0 이하, 학습 범위 밖 지름 등)은 「다시 재기」.
+- 잰 값은 측정 프로그램과 같은 형식으로 `판정기록.csv`(+ `_기준판.csv`)에 남는다(나중에 학습 자료로 쓸 수 있음).
+- 실제 측정 줄을 넣었을 때 `brix.py grade`와 같은 판정이 나오는지 테스트로 확인(`test/test_judge_web.py`).
+
+```
+python -X utf8 model/judge_web.py            # 장치 연결해서
+python -X utf8 model/judge_web.py --demo     # 장치 없이 화면 연습(판정 값은 의미 없음)
+```
+
 #### 수집 계획 (확정, 2026-12)
 
 - 타이벡 감귤 **300개**(번호 라벨). **1–240 학습, 241–300 검증**(학습에 안 씀, 마지막에 실제 오차 확인).
@@ -172,8 +185,8 @@ python -X utf8 model/collect.py      # 또는 팀원용 fruit-collect.exe 더블
 | `index.html`, `style.css`, `app.js` | 화면, AR, 촬영, 터치, 기록 |
 | `measure.js` | 계산식(원뿔, 거리, 여러 위치 구 맞추기, 거리 안내, 안정 판정, 좌표 변환). 회전타원체 함수는 남아 있지만 앱에서 쓰지 않음 |
 | `detect.js` | 윤곽 인식, 찾기·따라가기, 촬영 사진에서 과일 고르기 |
-| `model/` | `brix.py`(당도 모델·비교), `sample_data.py`(정답을 아는 가짜 측정 데이터), `collect.py`(측정 기록) |
-| `test/` | `python -X utf8 test/test_brix.py`(당도 모델), `python -X utf8 test/test_collect.py`(측정 기록), `node test/measure.test.js`(계산식), `node test/detect.test.js`(계산으로 그린 과일 사진 인식), `node test/app-flow.test.js`(가짜 AR 프레임으로 앱 흐름). `test/scene.js`는 정답을 아는 장면 생성 |
+| `model/` | `brix.py`(당도 모델·비교), `sample_data.py`(정답을 아는 가짜 측정 데이터), `collect.py`(측정 기록), `judge_web.py`(현장 수확 판정) |
+| `test/` | `python -X utf8 test/test_brix.py`(당도 모델), `python -X utf8 test/test_collect.py`(측정 기록), `python -X utf8 test/test_judge_web.py`(현장 판정), `node test/measure.test.js`(계산식), `node test/detect.test.js`(계산으로 그린 과일 사진 인식), `node test/app-flow.test.js`(가짜 AR 프레임으로 앱 흐름). `test/scene.js`는 정답을 아는 장면 생성 |
 | `.claude/skills/fruit-test-scene` | 정답을 계산식과 따로 만든 과일 장면으로 계산식을 테스트하는 방법, 좌표 규칙 |
 | `.claude/skills/pages-preview` | 배포 페이지에 가짜 AR 프레임을 넣어 PC 크롬에서 화면 검토 |
 | `자료/` | 캡스톤 자료(공개하지 않음, git 제외) |
